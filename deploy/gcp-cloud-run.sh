@@ -34,6 +34,11 @@ put_secret() {
 }
 
 [[ -f shopify.app.toml && -f Dockerfile ]] || { echo "Run this from the PriceTide repo root." >&2; exit 1; }
+if [[ ! -f package-lock.json ]]; then
+  echo "package-lock.json is missing; the Docker build runs 'npm ci', which needs it."
+  echo "Creating it now with 'npm install --package-lock-only' (commit it to git afterwards)..."
+  npm install --package-lock-only --ignore-scripts
+fi
 
 ask PROJECT_ID "Google Cloud project ID"
 gcloud config set project "$PROJECT_ID" >/dev/null
