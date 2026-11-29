@@ -5,6 +5,7 @@ import {
   formatDecimal,
   minorUnit,
   parseDecimal,
+  roundToMinor,
 } from "./money.ts";
 
 export const DISCOUNT_TYPES = ["PERCENTAGE", "FIXED_AMOUNT"] as const;
@@ -78,7 +79,8 @@ export function computeSalePrice(input: PriceInput): PriceResult {
     sale = divRoundHalfUp(exact, minorUnit(decimals)) * minorUnit(decimals);
   } else {
     if (value >= base) return { ok: false, reason: "Discount is larger than the price" };
-    sale = base - value;
+    // Round before the checks below, so e.g. ¥1 - ¥0.60 can't pass as positive and then format as "0".
+    sale = roundToMinor(base - value, decimals);
   }
 
   sale = applyRounding(sale, input.rounding, decimals);
@@ -93,4 +95,16 @@ export function computeSalePrice(input: PriceInput): PriceResult {
       : input.price;
 
   return { ok: true, salePrice: formatDecimal(sale, decimals), compareAtPrice };
+}
+
+/**
+ * True when a fixed-amount discount would be skipped for a variant priced `price`, so the create form can warn
+ * before the sale is scheduled. Always false for percentages (they only skip at 100% or more, which is rejected).
+ */
+export function fixedDiscountExceedsPrice(discountType: DiscountType, discountValue: string, price: string): boolean {
+  if (discountType !== "FIXED_AMOUNT") return false;
+  const value = parseDecimal(discountValue.trim());
+  const base = parseDecimal(price);
+  if (value === null || base === null || value === 0n) return false;
+  return value >= base;
 }

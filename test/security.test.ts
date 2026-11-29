@@ -8,10 +8,11 @@ import {
   parseKeyring,
   safeEqual,
 } from "../app/lib/crypto.ts";
-import { parseSaleInput, readJsonBody, BodyTooLargeError, InvalidBodyError, cleanText } from "../app/lib/validation.ts";
+import { discountValueError, parseSaleInput, readJsonBody, BodyTooLargeError, InvalidBodyError, cleanText } from "../app/lib/validation.ts";
 import { createRateLimiter } from "../app/lib/rate-limit.ts";
 import { createLogger, redact } from "../app/lib/logger.ts";
 import { loadConfig } from "../app/lib/env.ts";
+import { applySecurityHeaders } from "../app/lib/security-headers.ts";
 
 const key = () => randomBytes(32).toString("base64");
 
@@ -128,10 +129,46 @@ test("malicious and malformed input is rejected", () => {
   assert.equal(parseSaleInput("x", NOW).ok, false);
 });
 
+// Regression (QA PT-11, PT-12): each mistake gets a message that names the actual problem.
+test("validation messages name the actual problem", () => {
+  const msg = (input: Record<string, unknown>, field: string) => {
+    const r = parseSaleInput(input, NOW);
+    assert.equal(r.ok, false);
+    return r.ok ? "" : r.errors[field];
+  };
+  assert.equal(msg({ ...valid, discountValue: "0" }, "discountValue"), "Enter a percentage above 0 and up to 90");
+  assert.equal(msg({ ...valid, discountValue: "95" }, "discountValue"), "Enter a percentage above 0 and up to 90");
+  assert.equal(msg({ ...valid, discountValue: "-5" }, "discountValue"), "Enter a number above 0");
+  assert.equal(msg({ ...valid, discountValue: "12.345" }, "discountValue"), "Enter a number with up to 2 decimals");
+  assert.equal(msg({ ...valid, discountType: "FIXED_AMOUNT", discountValue: "0" }, "discountValue"), "Amount must be greater than 0");
+  assert.equal(msg({ ...valid, endsAt: valid.startsAt }, "endsAt"), "End must be after start");
+  assert.equal(msg({ ...valid, endsAt: "2026-11-01T10:00:00Z" }, "endsAt"), "End must be after start");
+  assert.equal(msg({ ...valid, endsAt: "2026-11-01T10:33:00Z" }, "endsAt"), "Sale must run for at least 5 minutes");
+});
+
+// Regression (QA PT-13): the create form uses this to stop previewing values the server rejects (e.g. 95%).
+test("discountValueError is the one rule for the form and the server", () => {
+  assert.equal(discountValueError("PERCENTAGE", "90"), null);
+  assert.notEqual(discountValueError("PERCENTAGE", "95"), null);
+  assert.notEqual(discountValueError("PERCENTAGE", "0"), null);
+  assert.equal(discountValueError("FIXED_AMOUNT", "5000"), null);
+  assert.notEqual(discountValueError("FIXED_AMOUNT", "0.00"), null);
+  assert.notEqual(discountValueError("FIXED_AMOUNT", "1e3"), null);
+  assert.equal(discountValueError(null, "95"), null, "no type chosen yet: only the shape is checked");
+});
+
 test("text is cleaned of control and bidi characters", () => {
   assert.equal(cleanText("  Sale‮\u0000 2026 ", 100), "Sale 2026");
   assert.equal(cleanText("x".repeat(300), 100).length, 100);
   assert.equal(cleanText(42, 10), "");
+});
+
+test("cleanText strips every unsafe range and keeps tabs and non-ASCII text", () => {
+  const unsafe = ["\u0000", "\u0008", "\n", "\r", "\u001f", "\u007f", "\u202a", "\u202e", "\u2066", "\u2069"];
+  for (const ch of unsafe) assert.equal(cleanText(`a${ch}b`, 10), "ab", `U+${ch.charCodeAt(0).toString(16)}`);
+  assert.equal(cleanText("a\tb", 10), "a\tb");
+  // Escapes, not literal characters, so editors can't silently strip them (U+2029 is a paragraph separator).
+  assert.equal(cleanText("Été 🎉 セール \u2029", 20), "Été 🎉 セール \u2029".trim());
 });
 
 test("JSON body size limit", async () => {
@@ -185,4 +222,79 @@ test("config fails fast with every problem listed", () => {
   });
   assert.equal(config.billing.testMode, false);
   assert.deepEqual(config.scopes, ["write_products"]);
+});
+
+test("billing test mode is off unless explicitly enabled, even without NODE_ENV", () => {
+  const base = {
+    SHOPIFY_API_KEY: "k",
+    SHOPIFY_API_SECRET: "s",
+    SHOPIFY_APP_URL: "https://app.example.com",
+    DATABASE_URL: "postgres://x",
+    TOKEN_ENCRYPTION_KEYS: `k1:${key()}`,
+  };
+  // A host that forgets NODE_ENV=production must not hand out free (test) subscriptions.
+  assert.equal(loadConfig(base).billing.testMode, false);
+  assert.equal(loadConfig({ ...base, BILLING_TEST_MODE: "true" }).billing.testMode, true);
+});
+
+test("logger masks secrets inside string values too", () => {
+  const masked = redact({
+    error: new Error("connect failed: postgresql://app:hunter2@db.example.com/pricetide"),
+    note: "token shpat_abc123DEF456 and Bearer eyJhbGciOi.payload.sig",
+  }) as { error: { message: string }; note: string };
+  assert.ok(!masked.error.message.includes("hunter2"));
+  assert.match(masked.error.message, /postgresql:\/\/\[redacted\]@db\.example\.com/);
+  assert.ok(!masked.note.includes("shpat_abc123DEF456"));
+  assert.ok(!masked.note.includes("eyJhbGciOi"));
+});
+
+test("only the write_products scope is allowed", () => {
+  const base = {
+    SHOPIFY_API_KEY: "k",
+    SHOPIFY_API_SECRET: "s",
+    SHOPIFY_APP_URL: "https://app.example.com",
+    DATABASE_URL: "postgres://x",
+    TOKEN_ENCRYPTION_KEYS: `k1:${key()}`,
+  };
+  assert.throws(() => loadConfig({ ...base, SCOPES: "write_products,read_products" }), /read_products/);
+});
+
+test("public pages can't be framed; embedded pages keep Shopify's per-shop policy", () => {
+  const publicHeaders = new Headers();
+  applySecurityHeaders(publicHeaders, true, "/privacy");
+  assert.equal(publicHeaders.get("Content-Security-Policy"), "frame-ancestors 'none'");
+
+  const embedded = new Headers({ "Content-Security-Policy": "frame-ancestors https://a.myshopify.com https://admin.shopify.com" });
+  applySecurityHeaders(embedded, true, "/app");
+  assert.match(embedded.get("Content-Security-Policy") ?? "", /admin\.shopify\.com/);
+
+  const appWithoutShop = new Headers();
+  applySecurityHeaders(appWithoutShop, true, "/app/sales/new");
+  assert.equal(appWithoutShop.get("Content-Security-Policy"), null, "never block the admin iframe");
+  assert.equal(appWithoutShop.get("X-Frame-Options"), null);
+});
+
+test("config catches production mistakes that would otherwise fail silently", () => {
+  const prod = {
+    NODE_ENV: "production",
+    SHOPIFY_API_KEY: "k",
+    SHOPIFY_API_SECRET: "s",
+    SHOPIFY_APP_URL: "https://app.example.com",
+    DATABASE_URL: "postgresql://u:p@db.example.com/pricetide",
+    TOKEN_ENCRYPTION_KEYS: `k1:${key()}`,
+    SUPPORT_EMAIL: "support@example.com",
+  };
+  assert.doesNotThrow(() => loadConfig(prod));
+  const fails = (overrides: Record<string, string>, pattern: RegExp) =>
+    assert.throws(() => loadConfig({ ...prod, ...overrides }), pattern);
+  fails({ SCHEDULER_ENABLED: "false" }, /CRON_SECRET/); // nothing would ever run sales
+  fails({ SHOPIFY_APP_URL: "https://pink-cats.trycloudflare.com" }, /temporary development/);
+  fails({ SHOPIFY_APP_URL: "https://localhost:3000" }, /temporary development/);
+  fails({ DATABASE_URL: "mysql://x" }, /DATABASE_URL must be a postgres/);
+  fails({ DIRECT_URL: "not a url" }, /DIRECT_URL must be a postgres/);
+  fails({ SCHEDULER_ENABLED: "flase" }, /SCHEDULER_ENABLED must be true or false/);
+  assert.doesNotThrow(() => loadConfig({ ...prod, SCHEDULER_ENABLED: "false", CRON_SECRET: "x".repeat(32) }));
+  assert.doesNotThrow(() => loadConfig({ ...prod, DIRECT_URL: "postgres://u:p@direct.example.com/pricetide" }));
+  // Tunnels are fine in development.
+  assert.doesNotThrow(() => loadConfig({ ...prod, NODE_ENV: "development", SHOPIFY_APP_URL: "https://pink-cats.trycloudflare.com" }));
 });

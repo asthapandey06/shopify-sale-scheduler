@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import type { SaleStatus } from "../lib/sale-types";
 
 type Tone = "info" | "success" | "warning" | "critical" | "neutral" | "auto";
@@ -24,37 +24,20 @@ export function StatusBadge({ status }: { status: SaleStatus }) {
  * hydration (avoids hydration mismatches).
  */
 export function LocalTime({ iso }: { iso: string }) {
-  const [text, setText] = useState(iso.slice(0, 16).replace("T", " ") + " UTC");
-  useEffect(() => {
-    setText(
-      new Date(iso).toLocaleString(undefined, {
-        dateStyle: "medium",
-        timeStyle: "short",
-      }),
-    );
-  }, [iso]);
+  const text = useSyncExternalStore(
+    subscribeNever,
+    () => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }),
+    () => iso.slice(0, 16).replace("T", " ") + " UTC",
+  );
   return <time dateTime={iso}>{text}</time>;
 }
 
-export function formatMoney(amount: string, currencyCode: string | null): string {
-  const n = Number(amount);
-  if (!currencyCode || !Number.isFinite(n)) return amount;
-  try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency: currencyCode }).format(n);
-  } catch {
-    return `${amount} ${currencyCode}`;
-  }
+/** No-op subscription for useSyncExternalStore values that only differ between server and client. */
+export function subscribeNever(): () => void {
+  return () => {};
 }
 
-export function describeDiscount(
-  discountType: string,
-  discountValue: string,
-  currencyCode: string | null,
-): string {
-  return discountType === "PERCENTAGE"
-    ? `${discountValue}% off`
-    : `${formatMoney(discountValue, currencyCode)} off`;
-}
+export { describeDiscount, formatMoney } from "../lib/format";
 
 export const ROUNDING_LABEL: Record<string, string> = {
   NONE: "No rounding",

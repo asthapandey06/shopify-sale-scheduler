@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploy PriceTide to Google Cloud Run, with Cloud Scheduler calling /jobs/tick every minute.
 #
-# Run it from the repo root in Google Cloud Shell (gcloud is already installed and signed in there):
+# See DEPLOY.md, "Option B: Google Cloud Run". Run it from the repo root in Google Cloud Shell (gcloud is already installed and signed in there):
 #   bash deploy/gcp-cloud-run.sh
 #
 # It is safe to run again: it updates what exists and only generates secrets that don't exist yet.
@@ -57,8 +57,14 @@ if ! secret_exists pricetide-shopify-api-secret; then
   put_secret pricetide-shopify-api-secret "$SHOPIFY_API_SECRET"
 fi
 if ! secret_exists pricetide-database-url; then
-  ask DATABASE_URL "Postgres connection string (Supabase: Connect > Session pooler)" silent
+  ask DATABASE_URL "App DATABASE_URL (pooled connection string)" silent
   put_secret pricetide-database-url "$DATABASE_URL"
+fi
+# DIRECT_URL (non-pooled) is used only by `npm run migrate:deploy`. Neon: the host without -pooler.
+# Leave it empty if your pooled URL also supports migrations (e.g. Supabase session pooler).
+if ! secret_exists pricetide-direct-url; then
+  if [[ -z "${DIRECT_URL+x}" ]]; then read -r -s -p "Direct (non-pooled) URL for migrations, or Enter to skip: " DIRECT_URL; echo; fi
+  put_secret pricetide-direct-url "${DIRECT_URL:-${DATABASE_URL:-$(gcloud secrets versions access latest --secret pricetide-database-url)}}"
 fi
 # Generated once and never replaced: replacing the encryption key would make stored shop tokens unreadable.
 if ! secret_exists pricetide-token-keys; then
@@ -69,7 +75,7 @@ if ! secret_exists pricetide-cron-secret; then
   put_secret pricetide-cron-secret "$(openssl rand -hex 32)"
   echo "  generated pricetide-cron-secret"
 fi
-for s in pricetide-shopify-api-secret pricetide-database-url pricetide-token-keys pricetide-cron-secret; do
+for s in pricetide-shopify-api-secret pricetide-database-url pricetide-direct-url pricetide-token-keys pricetide-cron-secret; do
   gcloud secrets add-iam-policy-binding "$s" --member "serviceAccount:${RUNTIME_SA}" \
     --role roles/secretmanager.secretAccessor >/dev/null
 done
@@ -89,7 +95,7 @@ gcloud run deploy "$SERVICE" \
   --min-instances 0 --max-instances 2 \
   --timeout 300 \
   --set-env-vars "^|^NODE_ENV=production|SHOPIFY_API_KEY=${SHOPIFY_API_KEY}|SHOPIFY_APP_URL=${APP_URL}|SCOPES=write_products|SUPPORT_EMAIL=${SUPPORT_EMAIL}|APP_OWNER_NAME=${APP_OWNER_NAME}|SCHEDULER_ENABLED=false|LOG_LEVEL=info" \
-  --set-secrets "SHOPIFY_API_SECRET=pricetide-shopify-api-secret:latest,DATABASE_URL=pricetide-database-url:latest,TOKEN_ENCRYPTION_KEYS=pricetide-token-keys:latest,CRON_SECRET=pricetide-cron-secret:latest"
+  --set-secrets "SHOPIFY_API_SECRET=pricetide-shopify-api-secret:latest,DATABASE_URL=pricetide-database-url:latest,DIRECT_URL=pricetide-direct-url:latest,TOKEN_ENCRYPTION_KEYS=pricetide-token-keys:latest,CRON_SECRET=pricetide-cron-secret:latest"
 
 echo "==> Checking health"
 if curl -fsS --max-time 60 "${APP_URL}/healthz" >/dev/null; then echo "  ${APP_URL}/healthz OK"; else
@@ -136,7 +142,7 @@ Done. App URL: ${APP_URL}
 Next (also fine to run here in Cloud Shell):
   1. npm run config:link   first time only: sign in to Shopify and pick the price-tide app
   2. npm run deploy        pushes the URL, scopes and webhooks to Shopify
-  3. Commit shopify.app.toml and package-lock.json.
+  3. Commit shopify.app.toml (production URLs). Keep using shopify.app.dev.toml for npm run dev.
   4. Install on pricetide-dev and work through the test list in README.md.
   5. Budget alert: Google Cloud Console > Billing > Budgets & alerts > \$5.
 EOF
