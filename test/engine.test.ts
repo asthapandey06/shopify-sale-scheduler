@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSaleEngine, type EngineDeps } from "../app/lib/sale-engine.ts";
 import { createMemoryRepo } from "../app/lib/memory-repo.ts";
-import type { SaleRecord } from "../app/lib/sale-types.ts";
+import { BUSY_SKIP_MESSAGE, type SaleRecord } from "../app/lib/sale-types.ts";
 import { clock, createFakeStore, silentLogger } from "./helpers.ts";
 
 const SHOP = "demo.myshopify.com";
@@ -92,6 +92,48 @@ test("a price edited by the merchant during the sale is left alone", async () =>
   const conflict = [...mem.items.values()].find((i) => i.variantId.endsWith("/11"))!;
   assert.equal(conflict.status, "CONFLICT");
   assert.equal(mem.sales.get("sale_1")!.status, "COMPLETED");
+});
+
+// Regression (QA PT-03): the "was" price the app added must not outlive the sale on an edited variant.
+test("a merchant-edited price keeps its value but loses the compare-at price the sale added", async () => {
+  const { mem, store, time, engine, addSale, price } = setup();
+  addSale();
+  await engine.tick();
+  assert.deepEqual([price("11").price, price("11").compareAtPrice], ["80.00", "100.00"]);
+  store.variants.get("gid://shopify/ProductVariant/11")!.price = "75.00"; // merchant edit
+  time.set("2026-11-01T12:00:00Z");
+  await engine.tick();
+  assert.deepEqual([price("11").price, price("11").compareAtPrice], ["75.00", null]);
+  const item = [...mem.items.values()].find((i) => i.variantId.endsWith("/11"))!;
+  assert.equal(item.status, "CONFLICT");
+  assert.equal(mem.sales.get("sale_1")!.status, "COMPLETED");
+});
+
+test("a compare-at price the merchant changed during the sale is left alone", async () => {
+  const { store, time, engine, addSale, price } = setup();
+  addSale();
+  await engine.tick();
+  const live = store.variants.get("gid://shopify/ProductVariant/11")!;
+  live.price = "75.00";
+  live.compareAtPrice = "130.00"; // merchant set their own "was" price
+  time.set("2026-11-01T12:00:00Z");
+  await engine.tick();
+  assert.deepEqual([price("11").price, price("11").compareAtPrice], ["75.00", "130.00"]);
+});
+
+test("a failed compare-at cleanup is retried instead of being forgotten", async () => {
+  const { mem, store, time, engine, addSale, price } = setup();
+  addSale();
+  await engine.tick();
+  store.variants.get("gid://shopify/ProductVariant/11")!.price = "75.00";
+  time.set("2026-11-01T12:00:00Z");
+  store.failUpdates(1);
+  await engine.tick();
+  assert.notEqual(mem.sales.get("sale_1")!.status, "COMPLETED");
+  time.set("2026-11-01T13:00:00Z");
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "COMPLETED");
+  assert.deepEqual([price("11").price, price("11").compareAtPrice], ["75.00", null]);
 });
 
 test("transient Shopify errors retry with backoff, then succeed", async () => {
@@ -260,4 +302,236 @@ test("a crash between Shopify write and bookkeeping is recovered on revert", asy
   await engine.tick();
   assert.equal(price("11").price, "100.00");
   assert.equal(price("12").price, "50.00");
+});
+
+test("variants still discounted by a failed sale are not stacked by a new sale", async () => {
+  const { mem, time, engine, addSale, price } = setup();
+  addSale({ id: "sale_1" });
+  await engine.tick();
+  // The app was uninstalled mid-sale: the sale is FAILED but its prices are still in Shopify.
+  mem.sales.get("sale_1")!.status = "FAILED";
+  addSale({ id: "sale_2", startsAt: time.now(), endsAt: new Date("2026-11-01T11:00:00Z") });
+  await engine.tick();
+  assert.equal(price("11").price, "80.00", "not 64.00");
+  const s2Items = [...mem.items.values()].filter((i) => i.saleId === "sale_2");
+  assert.ok(s2Items.every((i) => i.status === "SKIPPED" && i.message === BUSY_SKIP_MESSAGE));
+});
+
+test("a crash after restoring but before bookkeeping is recorded as reverted, not a conflict", async () => {
+  const { mem, store, time, engine, addSale, price } = setup();
+  addSale();
+  await engine.tick();
+  // Shopify already has the originals back, but the items are still APPLIED (crash before the status write).
+  store.variants.get("gid://shopify/ProductVariant/11")!.price = "100.00";
+  store.variants.get("gid://shopify/ProductVariant/11")!.compareAtPrice = null;
+  time.set("2026-11-01T12:00:00Z");
+  await engine.tick();
+  const item = [...mem.items.values()].find((i) => i.variantId.endsWith("/11"))!;
+  assert.equal(item.status, "REVERTED");
+  assert.equal(price("11").price, "100.00");
+  assert.equal(mem.sales.get("sale_1")!.status, "COMPLETED");
+});
+
+test("an activation retry leaves prices the merchant changed after the snapshot alone", async () => {
+  const { mem, store, time, engine, addSale, price } = setup();
+  addSale();
+  store.failUpdates(1);
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "ACTIVATING");
+  store.variants.get("gid://shopify/ProductVariant/11")!.price = "120.00"; // merchant edit between attempts
+  time.advance(61_000);
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "ACTIVE");
+  assert.equal(price("11").price, "120.00", "not the stale 80.00");
+  assert.equal(price("12").price, "40.00");
+  const item = [...mem.items.values()].find((i) => i.variantId.endsWith("/11"))!;
+  assert.equal(item.status, "CONFLICT");
+
+  time.set("2026-11-01T12:00:00Z");
+  await engine.tick();
+  assert.equal(price("11").price, "120.00", "merchant's price survives the end of the sale");
+  assert.equal(price("12").price, "50.00");
+});
+
+test("an update applied by Shopify whose response was lost is not written twice", async () => {
+  const { mem, store, time, engine, addSale, price } = setup();
+  addSale();
+  store.loseResponses(1);
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "ACTIVATING");
+  assert.equal(price("11").price, "80.00");
+  const updatesBefore = store.calls.updates;
+  time.advance(61_000);
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "ACTIVE");
+  assert.equal(store.calls.updates, updatesBefore, "already-applied prices are recorded, not rewritten");
+  assert.ok([...mem.items.values()].every((i) => i.status === "APPLIED"));
+  time.set("2026-11-01T12:00:00Z");
+  await engine.tick();
+  assert.equal(price("11").price, "100.00");
+  assert.equal(price("12").price, "50.00");
+});
+
+test("a worker that lost its shop lease stops before writing prices", async () => {
+  const { mem, store, time, engine, addSale, price } = setup({ leaseMs: 60_000 });
+  addSale();
+  const realList = store.gateway.listTargetVariants;
+  store.gateway.listTargetVariants = async (...args) => {
+    // A slow snapshot: the lease expires and another instance takes over the shop.
+    time.advance(61_000);
+    await mem.repo.claimShop(SHOP, "worker-b", new Date(time.now().getTime() + 60_000), time.now());
+    return realList(...args);
+  };
+  await engine.tick();
+  assert.equal(price("11").price, "100.00");
+  assert.equal(price("12").price, "50.00");
+  assert.equal(store.calls.updates, 0);
+  const sale = mem.sales.get("sale_1")!;
+  assert.equal(sale.attempts, 0, "losing the lease is not a failed attempt");
+  assert.equal(mem.shopLock(SHOP).owner, "worker-b", "the new owner's lease is untouched");
+});
+
+test("a sale cancelled right after the worker read it is not started", async () => {
+  const { mem, store, engine, addSale, price } = setup();
+  addSale();
+  const realGetSale = mem.repo.getSale;
+  mem.repo.getSale = async (shop, saleId) => {
+    const read = await realGetSale(shop, saleId);
+    // The merchant's cancel lands between the worker's read and its first write.
+    mem.sales.get(saleId)!.status = "CANCELLED";
+    return read;
+  };
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "CANCELLED");
+  assert.equal(store.calls.updates, 0);
+  assert.equal(mem.items.size, 0);
+  assert.equal(price("11").price, "100.00");
+});
+
+test("an uninstall during activation is not overwritten by the worker", async () => {
+  const { mem, store, engine, addSale } = setup();
+  addSale();
+  const realUpdate = store.gateway.updateVariantPrices;
+  store.gateway.updateVariantPrices = async (productId, updates) => {
+    mem.sales.get("sale_1")!.status = "FAILED"; // handleUninstall ran meanwhile
+    return realUpdate(productId, updates);
+  };
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "FAILED", "not overwritten with ACTIVE");
+  // The written prices stay recorded, so a reinstall can offer to restore them.
+  assert.ok([...mem.items.values()].some((i) => i.status === "APPLIED"));
+});
+
+test("memory repo lists items in the same order as the Prisma repo", async () => {
+  const { mem } = setup();
+  const item = (productId: string, variantId: string) => ({
+    saleId: "s",
+    shop: SHOP,
+    productId,
+    variantId,
+    originalPrice: "1.00",
+    originalCompareAtPrice: null,
+    salePrice: "0.50",
+    saleCompareAtPrice: "1.00",
+    status: "PENDING" as const,
+    message: null,
+  });
+  await mem.repo.insertItems([item("p2", "v1"), item("p1", "v9"), item("p1", "v2")]);
+  const listed = await mem.repo.listItems("s", ["PENDING"]);
+  assert.deepEqual(listed.map((i) => `${i.productId}/${i.variantId}`), ["p1/v2", "p1/v9", "p2/v1"]);
+});
+
+test("a paused shop's scheduled sales don't start, and start once resumed", async () => {
+  const { mem, store, engine, addSale, price } = setup();
+  addSale();
+  mem.setPaused(SHOP, true);
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "SCHEDULED");
+  assert.equal(store.calls.updates, 0);
+  assert.equal(mem.sales.get("sale_1")!.attempts, 0, "pausing isn't a failed attempt");
+
+  mem.setPaused(SHOP, false);
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "ACTIVE");
+  assert.equal(price("11").price, "80.00");
+});
+
+test("prices are still restored while a shop is paused", async () => {
+  const { mem, time, engine, addSale, price } = setup();
+  addSale();
+  await engine.tick();
+  mem.setPaused(SHOP, true);
+  mem.setBilling(SHOP, false); // pausing also cancels the plan
+  time.set("2026-11-01T12:00:00Z");
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "COMPLETED");
+  assert.equal(price("11").price, "100.00");
+});
+
+test("a sale already starting when the shop is paused is rolled back, not left running", async () => {
+  const { mem, store, time, engine, addSale, price } = setup();
+  addSale();
+  const realList = store.gateway.listTargetVariants;
+  store.gateway.listTargetVariants = async (...args) => {
+    mem.setPaused(SHOP, true); // the merchant pauses while the sale is being snapshotted
+    return realList(...args);
+  };
+  await engine.tick();
+  store.gateway.listTargetVariants = realList;
+  assert.equal(mem.sales.get("sale_1")!.status, "REVERTING");
+  assert.match(mem.sales.get("sale_1")!.lastError ?? "", /paused/);
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "COMPLETED");
+  assert.equal(price("11").price, "100.00");
+  assert.equal(price("12").price, "50.00");
+  void time;
+});
+
+test("an ACTIVATING sale of a paused shop is rolled back on the next pass", async () => {
+  const { mem, store, time, engine, addSale, price } = setup();
+  addSale();
+  store.failUpdates(1);
+  await engine.tick(); // ACTIVATING, waiting to retry
+  mem.setPaused(SHOP, true);
+  time.advance(61_000);
+  await engine.tick();
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "COMPLETED");
+  assert.equal(price("11").price, "100.00");
+});
+
+test("the end-of-sale audit records restored and conflicting variants for support", async () => {
+  const { mem, store, time, engine, addSale } = setup();
+  addSale();
+  await engine.tick();
+  store.variants.get("gid://shopify/ProductVariant/11")!.price = "75.00"; // merchant edit
+  time.set("2026-11-01T12:00:00Z");
+  await engine.tick();
+  const entry = mem.auditLog.find((e) => e.action === "sale.reverted")!;
+  assert.deepEqual(entry.detail, { restored: 1, conflicts: 1 });
+});
+
+test("a paused shop's sale whose whole window passed is marked missed, not left scheduled", async () => {
+  const { mem, time, engine, addSale, price } = setup();
+  addSale();
+  mem.setPaused(SHOP, true);
+  time.set("2026-11-01T13:00:00Z"); // start and end both passed while paused
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "FAILED");
+  assert.match(mem.sales.get("sale_1")!.lastError ?? "", /window passed/);
+  assert.equal(price("11").price, "100.00");
+});
+
+test("a snapshot taken by a worker that lost its lease is not saved", async () => {
+  const { mem, store, time, engine, addSale } = setup({ leaseMs: 60_000 });
+  addSale();
+  const realList = store.gateway.listTargetVariants;
+  store.gateway.listTargetVariants = async (...args) => {
+    time.advance(61_000);
+    await mem.repo.claimShop(SHOP, "worker-b", new Date(time.now().getTime() + 60_000), time.now());
+    return realList(...args);
+  };
+  await engine.tick();
+  assert.equal(mem.items.size, 0, "worker-b takes its own snapshot");
+  assert.ok(!mem.auditLog.some((e) => e.action === "sale.snapshot"));
 });

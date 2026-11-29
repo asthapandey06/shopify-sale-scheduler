@@ -35,6 +35,12 @@ export const ITEM_STATUS = {
 } as const;
 export type ItemStatus = (typeof ITEM_STATUS)[keyof typeof ITEM_STATUS];
 
+/**
+ * Message of an item skipped because another sale already holds the variant. Its recorded "original" is the live
+ * price at that moment (the other sale's price), so screens must not present it as the variant's original price.
+ */
+export const BUSY_SKIP_MESSAGE = "Already discounted by another sale (running, or failed and waiting to be restored)";
+
 export interface SaleRecord {
   id: string;
   shop: string;
@@ -84,18 +90,26 @@ export interface AuditEntry {
 
 /** Persistence used by the sale engine. Every method is scoped to one shop or sale. */
 export interface SaleRepo {
+  /** Sales with work to do now. Scheduled sales of paused shops are left out. */
   findDueSales(now: Date, limit: number): Promise<SaleRecord[]>;
   claimShop(shop: string, owner: string, leaseUntil: Date, now: Date): Promise<boolean>;
-  renewShop(shop: string, owner: string, leaseUntil: Date): Promise<void>;
+  /** Extends the lease; false if this owner no longer holds it (another worker took over). */
+  renewShop(shop: string, owner: string, leaseUntil: Date): Promise<boolean>;
   releaseShop(shop: string, owner: string): Promise<void>;
   getSale(shop: string, saleId: string): Promise<SaleRecord | null>;
-  updateSale(shop: string, saleId: string, patch: SalePatch): Promise<void>;
+  /**
+   * Applies the patch. With `expectedStatus`, only if the sale is still in that status (compare-and-set),
+   * so a concurrent cancel or uninstall wins. Returns whether the sale was updated.
+   */
+  updateSale(shop: string, saleId: string, patch: SalePatch, expectedStatus?: SaleStatus): Promise<boolean>;
   countItems(saleId: string): Promise<number>;
   insertItems(items: NewSaleItem[]): Promise<void>;
   listItems(saleId: string, statuses: ItemStatus[]): Promise<SaleItemRecord[]>;
   setItemStatuses(updates: { id: string; status: ItemStatus; message: string | null }[]): Promise<void>;
   findBusyVariants(shop: string, excludeSaleId: string, variantIds: string[]): Promise<Set<string>>;
   isBillingActive(shop: string): Promise<boolean>;
+  /** The merchant paused PriceTide: scheduled sales must not start (restores still run). */
+  isShopPaused(shop: string): Promise<boolean>;
   audit(entry: AuditEntry): Promise<void>;
 }
 
@@ -108,7 +122,8 @@ export interface VariantPrice {
 
 export interface VariantUpdate {
   id: string;
-  price: string;
+  /** Omit to leave the variant's current price untouched (used to clean up only the compare-at price). */
+  price?: string;
   compareAtPrice: string | null;
 }
 
@@ -125,6 +140,14 @@ export interface AdminGateway {
   /** Current prices; variants that no longer exist are absent from the map. */
   getVariantPrices(variantIds: string[]): Promise<Map<string, VariantPrice>>;
   updateVariantPrices(productId: string, updates: VariantUpdate[]): Promise<UpdateResult>;
+}
+
+/** This worker no longer holds the shop lease; it must stop touching the shop's prices. */
+export class LeaseLostError extends Error {
+  constructor(shop: string) {
+    super(`Lost the lease for ${shop}`);
+    this.name = "LeaseLostError";
+  }
 }
 
 /** Errors that will not succeed on retry (bad data, limits exceeded). */

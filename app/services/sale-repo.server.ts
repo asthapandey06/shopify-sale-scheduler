@@ -71,6 +71,19 @@ function toItemRecord(row: SaleItemRow): SaleItemRecord {
   };
 }
 
+/**
+ * Records a completed (re)install / OAuth. installedAt is the time of the latest one, so app/uninstalled
+ * events triggered before it (late Shopify retries) can be told apart from a real uninstall.
+ */
+export async function markInstalled(shop: string, db: PrismaClient = prisma): Promise<void> {
+  const now = new Date();
+  await db.shop.upsert({
+    where: { shop },
+    create: { shop, installedAt: now },
+    update: { installedAt: now, uninstalledAt: null },
+  });
+}
+
 /** Ensures a Shop row exists (safe under concurrent calls). */
 export async function ensureShop(shop: string, db: PrismaClient = prisma): Promise<void> {
   await db.shop.upsert({
@@ -83,13 +96,19 @@ export async function ensureShop(shop: string, db: PrismaClient = prisma): Promi
 export function createPrismaSaleRepo(db: PrismaClient = prisma): SaleRepo {
   return {
     async findDueSales(now, limit) {
+      // Paused shops are few (merchants who chose to pause), so a typed notIn list is fine here.
+      const paused = await db.shop.findMany({ where: { pausedAt: { not: null } }, select: { shop: true } });
+      const pausedShops = paused.map((row) => row.shop);
       const rows = await db.sale.findMany({
         where: {
           AND: [
             { OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }] },
             {
               OR: [
-                { status: SALE_STATUS.SCHEDULED, startsAt: { lte: now } },
+                // A paused shop's scheduled sale is held while its window is open; once the window has
+                // passed it is due again, so the engine can mark it missed.
+                { status: SALE_STATUS.SCHEDULED, startsAt: { lte: now }, shop: { notIn: pausedShops } },
+                { status: SALE_STATUS.SCHEDULED, startsAt: { lte: now }, endsAt: { lte: now } },
                 { status: SALE_STATUS.ACTIVE, endsAt: { lte: now } },
                 { status: { in: [SALE_STATUS.ACTIVATING, SALE_STATUS.REVERTING] } },
               ],
@@ -121,7 +140,8 @@ export function createPrismaSaleRepo(db: PrismaClient = prisma): SaleRepo {
     },
 
     async renewShop(shop, owner, leaseUntil) {
-      await db.shop.updateMany({ where: { shop, lockOwner: owner }, data: { lockedUntil: leaseUntil } });
+      const result = await db.shop.updateMany({ where: { shop, lockOwner: owner }, data: { lockedUntil: leaseUntil } });
+      return result.count === 1;
     },
 
     async releaseShop(shop, owner) {
@@ -133,8 +153,12 @@ export function createPrismaSaleRepo(db: PrismaClient = prisma): SaleRepo {
       return row ? toSaleRecord(row) : null;
     },
 
-    async updateSale(shop, saleId, patch) {
-      await db.sale.updateMany({ where: { id: saleId, shop }, data: patch });
+    async updateSale(shop, saleId, patch, expectedStatus) {
+      const result = await db.sale.updateMany({
+        where: { id: saleId, shop, ...(expectedStatus ? { status: expectedStatus } : {}) },
+        data: patch,
+      });
+      return result.count === 1;
     },
 
     async countItems(saleId) {
@@ -183,14 +207,23 @@ export function createPrismaSaleRepo(db: PrismaClient = prisma): SaleRepo {
             shop,
             saleId: { not: excludeSaleId },
             variantId: { in: ids },
-            status: { in: [ITEM_STATUS.PENDING, ITEM_STATUS.APPLIED] },
-            sale: { status: { in: LIVE_STATUSES } },
+            // APPLIED means the sale price is in Shopify, whatever the sale's status (e.g. FAILED after an
+            // uninstall, awaiting restore). PENDING only blocks while its sale may still write it.
+            OR: [
+              { status: ITEM_STATUS.APPLIED },
+              { status: ITEM_STATUS.PENDING, sale: { status: { in: LIVE_STATUSES } } },
+            ],
           },
           select: { variantId: true },
         });
         for (const row of rows) busy.add(row.variantId);
       }
       return busy;
+    },
+
+    async isShopPaused(shop) {
+      const row = await db.shop.findUnique({ where: { shop }, select: { pausedAt: true } });
+      return row?.pausedAt != null;
     },
 
     async isBillingActive(shop) {
