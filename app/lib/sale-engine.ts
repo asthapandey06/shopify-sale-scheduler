@@ -3,14 +3,18 @@ import { computeSalePrice } from "./pricing.ts";
 import type { Logger } from "./logger.ts";
 import {
   ITEM_STATUS,
+  LeaseLostError,
   PermanentError,
   SALE_STATUS,
+  BUSY_SKIP_MESSAGE,
   type AdminGateway,
   type ItemStatus,
   type NewSaleItem,
   type SaleItemRecord,
+  type SalePatch,
   type SaleRecord,
   type SaleRepo,
+  type SaleStatus,
 } from "./sale-types.ts";
 
 /**
@@ -72,6 +76,10 @@ function groupByProduct<T extends { productId: string }>(items: T[]): Map<string
   return groups;
 }
 
+function sameCompareAt(a: string | null, b: string | null): boolean {
+  return a === null || b === null ? a === b : moneyEquals(a, b);
+}
+
 function errorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   return message.slice(0, 500);
@@ -84,7 +92,11 @@ export function createSaleEngine(deps: EngineDeps) {
   const { repo, logger, owner } = deps;
 
   const lease = () => new Date(deps.now().getTime() + leaseMs);
-  const renew = (shop: string) => repo.renewShop(shop, owner, lease());
+  // Fencing: every price write is preceded by a renew, so a worker whose lease expired and was taken
+  // over by another instance stops instead of writing concurrently.
+  const renew = async (shop: string) => {
+    if (!(await repo.renewShop(shop, owner, lease()))) throw new LeaseLostError(shop);
+  };
 
   async function snapshot(sale: SaleRecord, gateway: AdminGateway): Promise<void> {
     const currencyCode = sale.currencyCode ?? (await gateway.getShopCurrency());
@@ -117,7 +129,7 @@ export function createSaleEngine(deps: EngineDeps) {
         originalCompareAtPrice: variant.compareAtPrice,
       };
       if (busy.has(variant.id)) {
-        return { ...base, salePrice: variant.price, saleCompareAtPrice: variant.compareAtPrice, status: ITEM_STATUS.SKIPPED, message: "Already part of another running sale" };
+        return { ...base, salePrice: variant.price, saleCompareAtPrice: variant.compareAtPrice, status: ITEM_STATUS.SKIPPED, message: BUSY_SKIP_MESSAGE };
       }
       const result = computeSalePrice({
         price: variant.price,
@@ -133,6 +145,8 @@ export function createSaleEngine(deps: EngineDeps) {
       return { ...base, salePrice: result.salePrice, saleCompareAtPrice: result.compareAtPrice, status: ITEM_STATUS.PENDING, message: null };
     });
 
+    // A long snapshot may outlive the lease; don't save it if another worker took over meanwhile.
+    await renew(sale.shop);
     await repo.insertItems(items);
     await repo.audit({
       shop: sale.shop,
@@ -154,6 +168,7 @@ export function createSaleEngine(deps: EngineDeps) {
     let failed = 0;
     for (const [productId, productItems] of groupByProduct(items)) {
       for (const part of chunk(productItems, batchSize)) {
+        await renew(shop);
         const result = await gateway.updateVariantPrices(
           productId,
           part.map((item) => ({ id: item.variantId, ...pick(item) })),
@@ -171,26 +186,85 @@ export function createSaleEngine(deps: EngineDeps) {
         await repo.setItemStatuses(updates);
         succeeded += result.updated.length;
         failed += result.failed.length;
-        await renew(shop);
       }
     }
     return { succeeded, failed };
+  }
+
+  /**
+   * Checks PENDING items against live prices before writing. A retry may come long after the snapshot,
+   * or after a write whose response was lost, so only items still at their original price are returned.
+   */
+  async function unwrittenAtOriginalPrice(gateway: AdminGateway, items: SaleItemRecord[]): Promise<SaleItemRecord[]> {
+    const toWrite: SaleItemRecord[] = [];
+    for (const part of chunk(items, batchSize)) {
+      const live = await gateway.getVariantPrices(part.map((i) => i.variantId));
+      const statusUpdates: { id: string; status: ItemStatus; message: string | null }[] = [];
+      for (const item of part) {
+        const current = live.get(item.variantId);
+        if (!current) {
+          statusUpdates.push({ id: item.id, status: ITEM_STATUS.SKIPPED, message: "Variant no longer exists" });
+        } else if (moneyEquals(current.price, item.originalPrice)) {
+          toWrite.push(item);
+        } else if (moneyEquals(current.price, item.salePrice)) {
+          // An earlier attempt's write reached Shopify but its response was lost.
+          statusUpdates.push({ id: item.id, status: ITEM_STATUS.APPLIED, message: null });
+        } else {
+          statusUpdates.push({
+            id: item.id,
+            status: ITEM_STATUS.CONFLICT,
+            message: `Price was edited before the sale started (now ${current.price}); left unchanged`,
+          });
+        }
+      }
+      await repo.setItemStatuses(statusUpdates);
+    }
+    return toWrite;
+  }
+
+  /** Compare-and-set status change; false (and a log line) if someone else changed the sale first. */
+  async function transition(sale: SaleRecord, expected: SaleStatus, patch: SalePatch): Promise<boolean> {
+    const updated = await repo.updateSale(sale.shop, sale.id, patch, expected);
+    if (!updated) {
+      logger.warn("Sale status changed concurrently; leaving it as is", { shop: sale.shop, saleId: sale.id, expected });
+    }
+    return updated;
+  }
+
+  /** The merchant paused PriceTide while this sale was starting: undo whatever was written. */
+  async function rollBackForPause(sale: SaleRecord): Promise<void> {
+    const rolledBack = await transition(sale, SALE_STATUS.ACTIVATING, {
+      status: SALE_STATUS.REVERTING,
+      endsAt: deps.now(),
+      attempts: 0,
+      nextAttemptAt: null,
+      lastError: "PriceTide was paused while this sale was starting, so its original prices are being restored.",
+    });
+    if (rolledBack) await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.paused_while_starting" });
   }
 
   async function activate(sale: SaleRecord): Promise<void> {
     const now = deps.now();
 
     if (sale.status === SALE_STATUS.SCHEDULED && sale.endsAt.getTime() <= now.getTime()) {
-      await repo.updateSale(sale.shop, sale.id, {
+      const missed = await transition(sale, SALE_STATUS.SCHEDULED, {
         status: SALE_STATUS.FAILED,
-        lastError: "The sale window passed before it could start (the app was offline or unreachable).",
+        lastError: "The sale window passed before it could start (PriceTide was paused, offline or unreachable).",
       });
-      await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.missed" });
+      if (missed) await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.missed" });
       return;
     }
 
-    if (sale.status === SALE_STATUS.SCHEDULED) {
-      await repo.updateSale(sale.shop, sale.id, { status: SALE_STATUS.ACTIVATING });
+    // Paused by the merchant (checked here too in case the pause landed after findDueSales): wait.
+    if (sale.status === SALE_STATUS.SCHEDULED && (await repo.isShopPaused(sale.shop))) return;
+
+    // A merchant cancel can land between reading the sale and this write; then it must not start.
+    if (sale.status === SALE_STATUS.SCHEDULED && !(await transition(sale, SALE_STATUS.SCHEDULED, { status: SALE_STATUS.ACTIVATING }))) {
+      return;
+    }
+    if (sale.status === SALE_STATUS.ACTIVATING && (await repo.isShopPaused(sale.shop))) {
+      await rollBackForPause(sale);
+      return;
     }
 
     try {
@@ -198,10 +272,11 @@ export function createSaleEngine(deps: EngineDeps) {
         throw new Error("The shop has no active subscription. Choose a plan to run sales.");
       }
       const gateway = await deps.gateway(sale.shop);
-      if ((await repo.countItems(sale.id)) === 0) {
-        await snapshot(sale, gateway);
-      }
-      const pending = await repo.listItems(sale.id, [ITEM_STATUS.PENDING]);
+      // A snapshot taken just now already read live prices; only a resumed activation re-checks them.
+      const freshSnapshot = (await repo.countItems(sale.id)) === 0;
+      if (freshSnapshot) await snapshot(sale, gateway);
+      const unwritten = await repo.listItems(sale.id, [ITEM_STATUS.PENDING]);
+      const pending = freshSnapshot ? unwritten : await unwrittenAtOriginalPrice(gateway, unwritten);
       const { failed } = await writePrices(
         sale.shop,
         gateway,
@@ -211,25 +286,38 @@ export function createSaleEngine(deps: EngineDeps) {
         ITEM_STATUS.FAILED,
       );
 
-      await repo.updateSale(sale.shop, sale.id, {
+      // Paused while prices were being written: don't leave a sale running on a paused shop.
+      if (await repo.isShopPaused(sale.shop)) {
+        await rollBackForPause(sale);
+        return;
+      }
+      await renew(sale.shop);
+      const activated = await transition(sale, SALE_STATUS.ACTIVATING, {
         status: SALE_STATUS.ACTIVE,
         appliedAt: deps.now(),
         attempts: 0,
         nextAttemptAt: null,
         lastError: failed > 0 ? `${failed} variant(s) could not be updated. See the item list for details.` : null,
       });
+      // e.g. the app was uninstalled meanwhile: keep that status; written prices stay recorded as APPLIED.
+      if (!activated) return;
       await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.activated", detail: { failedVariants: failed } });
       logger.info("Sale activated", { shop: sale.shop, saleId: sale.id, failedVariants: failed });
     } catch (error) {
+      // Not a failed attempt: the new lease holder carries on from the saved state.
+      if (error instanceof LeaseLostError) throw error;
       const attempts = sale.attempts + 1;
       const message = errorMessage(error);
       const permanent = error instanceof PermanentError;
 
       if (permanent || attempts >= maxActivationAttempts) {
-        const applied = await repo.listItems(sale.id, [ITEM_STATUS.APPLIED]);
+        // PENDING items count too: a write may have reached Shopify while its response (and our bookkeeping)
+        // was lost. revert() compares live prices, so it leaves never-written variants alone.
+        const applied = await repo.listItems(sale.id, [ITEM_STATUS.APPLIED, ITEM_STATUS.PENDING]);
+        let stopped: boolean;
         if (applied.length > 0) {
-          // Some prices already changed: roll them back right away.
-          await repo.updateSale(sale.shop, sale.id, {
+          // Some prices may already have changed: roll them back right away.
+          stopped = await transition(sale, SALE_STATUS.ACTIVATING, {
             status: SALE_STATUS.REVERTING,
             endsAt: deps.now(),
             attempts: 0,
@@ -237,12 +325,14 @@ export function createSaleEngine(deps: EngineDeps) {
             lastError: `Could not finish starting the sale, rolling back: ${message}`,
           });
         } else {
-          await repo.updateSale(sale.shop, sale.id, { status: SALE_STATUS.FAILED, attempts, nextAttemptAt: null, lastError: message });
+          stopped = await transition(sale, SALE_STATUS.ACTIVATING, { status: SALE_STATUS.FAILED, attempts, nextAttemptAt: null, lastError: message });
         }
-        await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.activation_failed", detail: { message, attempts } });
-        logger.error("Sale activation failed", { shop: sale.shop, saleId: sale.id, error: message, attempts });
+        if (stopped) {
+          await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.activation_failed", detail: { message, attempts } });
+          logger.error("Sale activation failed", { shop: sale.shop, saleId: sale.id, error: message, attempts });
+        }
       } else {
-        await repo.updateSale(sale.shop, sale.id, {
+        await transition(sale, SALE_STATUS.ACTIVATING, {
           status: SALE_STATUS.ACTIVATING,
           attempts,
           nextAttemptAt: new Date(deps.now().getTime() + backoffMs(attempts, 15 * 60_000)),
@@ -254,8 +344,8 @@ export function createSaleEngine(deps: EngineDeps) {
   }
 
   async function revert(sale: SaleRecord): Promise<void> {
-    if (sale.status === SALE_STATUS.ACTIVE) {
-      await repo.updateSale(sale.shop, sale.id, { status: SALE_STATUS.REVERTING });
+    if (sale.status === SALE_STATUS.ACTIVE && !(await transition(sale, SALE_STATUS.ACTIVE, { status: SALE_STATUS.REVERTING }))) {
+      return;
     }
 
     try {
@@ -264,10 +354,14 @@ export function createSaleEngine(deps: EngineDeps) {
       // are checked against live prices too.
       const items = await repo.listItems(sale.id, [ITEM_STATUS.APPLIED, ITEM_STATUS.PENDING, ITEM_STATUS.FAILED]);
       let stillApplied = 0;
+      let restored = 0;
+      let conflicts = 0;
 
       for (const part of chunk(items, batchSize)) {
         const live = await gateway.getVariantPrices(part.map((i) => i.variantId));
         const toRestore: SaleItemRecord[] = [];
+        // Edited variants whose "was" price is still the one this sale added: only that price is cleaned up.
+        const compareAtCleanup = new Map<string, { item: SaleItemRecord; livePrice: string }>();
         const statusUpdates: { id: string; status: ItemStatus; message: string | null }[] = [];
 
         for (const item of part) {
@@ -278,6 +372,18 @@ export function createSaleEngine(deps: EngineDeps) {
             toRestore.push(item);
           } else if (item.status !== ITEM_STATUS.APPLIED && moneyEquals(current.price, item.originalPrice)) {
             statusUpdates.push({ id: item.id, status: ITEM_STATUS.SKIPPED, message: "Price was never changed" });
+          } else if (
+            moneyEquals(current.price, item.originalPrice) &&
+            sameCompareAt(current.compareAtPrice, item.originalCompareAtPrice)
+          ) {
+            // Already restored (e.g. a crash after the restore but before this status was saved).
+            statusUpdates.push({ id: item.id, status: ITEM_STATUS.REVERTED, message: null });
+          } else if (
+            item.status === ITEM_STATUS.APPLIED &&
+            sameCompareAt(current.compareAtPrice, item.saleCompareAtPrice) &&
+            !sameCompareAt(item.saleCompareAtPrice, item.originalCompareAtPrice)
+          ) {
+            compareAtCleanup.set(item.variantId, { item, livePrice: current.price });
           } else {
             statusUpdates.push({
               id: item.id,
@@ -287,9 +393,41 @@ export function createSaleEngine(deps: EngineDeps) {
           }
         }
         await repo.setItemStatuses(statusUpdates);
+        conflicts += statusUpdates.filter((u) => u.status === ITEM_STATUS.CONFLICT).length;
+
+        // Only the compare-at price the sale added goes; `price` is left out of the update, so Shopify keeps
+        // whatever the merchant has set, even if they edit it again right now. A failed write leaves the item
+        // APPLIED, so the next pass retries it.
+        for (const [productId, cleanup] of groupByProduct([...compareAtCleanup.values()].map((c) => c.item))) {
+          await renew(sale.shop);
+          const result = await gateway.updateVariantPrices(
+            productId,
+            cleanup.map((item) => ({
+              id: item.variantId,
+              compareAtPrice: item.originalCompareAtPrice,
+            })),
+          );
+          const byVariant = new Map(cleanup.map((item) => [item.variantId, item]));
+          await repo.setItemStatuses(
+            result.updated.flatMap((variantId) => {
+              const item = byVariant.get(variantId);
+              return item
+                ? [
+                    {
+                      id: item.id,
+                      status: ITEM_STATUS.CONFLICT,
+                      message: `Price was edited during the sale (now ${compareAtCleanup.get(variantId)!.livePrice}); kept. The sale's "was" price was removed`,
+                    },
+                  ]
+                : [];
+            }),
+          );
+          conflicts += result.updated.length;
+          stillApplied += cleanup.length - result.updated.length;
+        }
 
         // Failed restores stay APPLIED so the next attempt retries them.
-        const { failed } = await writePrices(
+        const { succeeded, failed } = await writePrices(
           sale.shop,
           gateway,
           toRestore,
@@ -298,25 +436,30 @@ export function createSaleEngine(deps: EngineDeps) {
           ITEM_STATUS.APPLIED,
         );
         stillApplied += failed;
-        await renew(sale.shop);
+        restored += succeeded;
       }
 
       if (stillApplied > 0) {
         throw new Error(`${stillApplied} variant(s) could not be restored yet`);
       }
 
-      await repo.updateSale(sale.shop, sale.id, {
+      await renew(sale.shop);
+      const completed = await transition(sale, SALE_STATUS.REVERTING, {
         status: SALE_STATUS.COMPLETED,
         revertedAt: deps.now(),
         attempts: 0,
         nextAttemptAt: null,
       });
-      await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.reverted" });
-      logger.info("Sale reverted", { shop: sale.shop, saleId: sale.id });
+      if (!completed) return;
+      // Counts for this pass; conflicts are prices the merchant edited during the sale (left alone).
+      await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.reverted", detail: { restored, conflicts } });
+      logger.info("Sale reverted", { shop: sale.shop, saleId: sale.id, restored, conflicts });
     } catch (error) {
+      // Not a failed attempt: the new lease holder carries on from the saved state.
+      if (error instanceof LeaseLostError) throw error;
       const attempts = sale.attempts + 1;
       const message = errorMessage(error);
-      await repo.updateSale(sale.shop, sale.id, {
+      await transition(sale, SALE_STATUS.REVERTING, {
         status: SALE_STATUS.REVERTING,
         attempts,
         nextAttemptAt: new Date(deps.now().getTime() + backoffMs(attempts, 30 * 60_000)),
@@ -360,11 +503,17 @@ export function createSaleEngine(deps: EngineDeps) {
         continue;
       }
       try {
-        for (const saleId of saleIds) {
+        for (const [index, saleId] of saleIds.entries()) {
           try {
             await processSale(shop, saleId);
             result.processed += 1;
           } catch (error) {
+            if (error instanceof LeaseLostError) {
+              // Another worker owns this shop now; leave the rest of its sales to that worker.
+              result.skippedLocked += saleIds.length - index;
+              logger.warn("Lost shop lease; stopping work on this shop", { shop, saleId });
+              break;
+            }
             // Only bookkeeping failures land here (e.g. the database is down).
             result.errors += 1;
             logger.error("Unexpected error while processing sale", { shop, saleId, error: errorMessage(error) });

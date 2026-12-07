@@ -2,7 +2,7 @@ import type { ActionFunctionArgs } from "react-router";
 import { config } from "../config.server";
 import { safeEqual } from "../lib/crypto";
 import { createRateLimiter } from "../lib/rate-limit";
-import { runTick } from "../services/scheduler.server";
+import { runRetentionPurge, runTick } from "../services/scheduler.server";
 
 /**
  * POST /jobs/tick — runs one scheduler pass. For hosts without long-running
@@ -27,5 +27,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (!limiter.take("cron")) return new Response("Too many requests", { status: 429 });
 
   const result = await runTick();
-  return Response.json({ ok: result !== null, ...(result ?? {}) }, { headers: { "Cache-Control": "no-store" } });
+  const purgedShops = await runRetentionPurge();
+  // A skipped or failed pass answers 503 so a cron monitor that only checks status codes alerts.
+  return Response.json(
+    { ok: result !== null, ...(result ?? {}), purgedShops },
+    { status: result === null ? 503 : 200, headers: { "Cache-Control": "no-store" } },
+  );
 };
