@@ -108,7 +108,7 @@ export interface SaleRepo {
   setItemStatuses(updates: { id: string; status: ItemStatus; message: string | null }[]): Promise<void>;
   findBusyVariants(shop: string, excludeSaleId: string, variantIds: string[]): Promise<Set<string>>;
   isBillingActive(shop: string): Promise<boolean>;
-  /** The merchant paused PriceTide: scheduled sales must not start (restores still run). */
+  /** The merchant paused Price Boomerang: scheduled sales must not start (restores still run). */
   isShopPaused(shop: string): Promise<boolean>;
   audit(entry: AuditEntry): Promise<void>;
 }

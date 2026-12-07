@@ -169,7 +169,7 @@ export async function audit(shop: string, saleId: string | null, action: string,
 }
 
 /**
- * Pauses PriceTide for the shop ("deactivate, resume later"): running sales end now (the scheduler
+ * Pauses Price Boomerang for the shop ("deactivate, resume later"): running sales end now (the scheduler
  * restores their prices), scheduled sales are kept but won't start until resumed, and a sale that is
  * starting right now is rolled back by the scheduler. Billing is cancelled by the caller. Idempotent.
  */

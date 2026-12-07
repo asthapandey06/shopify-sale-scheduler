@@ -1,4 +1,4 @@
-# PriceTide: Scheduled Sales (Shopify app)
+# Price Boomerang (Shopify app)
 
 Schedule sales on products or collections. At the start time the app lowers prices (and sets an honest
 compare-at "was" price); at the end time it puts every price back exactly as it was. Built on Shopify's
@@ -13,7 +13,7 @@ official React Router app template (Node.js + TypeScript, Polaris web components
 - Prices a merchant edits during a sale are never overwritten (flagged as "Edited during sale")
 - Variants already in another running sale are skipped, so discounts never stack
 - End early, cancel, restore after a failure, per-variant status table
-- Pause PriceTide (keeps sales and history, cancels the plan, resume later) or permanently delete all sale data
+- Pause Price Boomerang (keeps sales and history, cancels the plan, resume later) or permanently delete all sale data
 - Shopify Billing: one "Pro" plan, $9.99 / 30 days, 7-day free trial (configurable)
 
 ## How it works
@@ -199,7 +199,7 @@ Test on a development store (with a few products, one with several variants and 
 - [ ] Collection sale, a fixed-amount sale, and a .99 rounding sale
 - [ ] Cancel the subscription → "Create sale" redirects to the plan page
 - [ ] Uninstall and reinstall → no errors; failed sales offer "Restore original prices"
-- [ ] Plan page › Pause PriceTide with a running sale → its prices are restored, scheduled sales stay on hold;
+- [ ] Plan page › Pause Price Boomerang with a running sale → its prices are restored, scheduled sales stay on hold;
       Resume → approve plan → Resume → scheduled sales start
 - [ ] Plan page › Permanently delete my data (type DELETE) → sales list empty, app still works
 

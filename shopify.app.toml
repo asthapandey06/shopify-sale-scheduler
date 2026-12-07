@@ -2,7 +2,7 @@
 # Linked to the Partner Dashboard app with `npm run config:link`.
 
 client_id = "6f11327982fadfacde57f6b18a004ca8"
-name = "PriceTide: Scheduled Sales"
+name = "Price Boomerang"
 embedded = true
 # Production (Cloud Run). `npm run deploy` publishes these URLs; keep them matching the live service.
 application_url = "https://pricetide-638663884745.us-central1.run.app"

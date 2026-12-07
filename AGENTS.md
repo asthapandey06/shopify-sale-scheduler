@@ -1,19 +1,20 @@
-# AGENTS.md — PriceTide (Shopify app)
+# AGENTS.md — Price Boomerang (Shopify app)
 
 Instructions for AI coding agents (Claude Code, Codex, Cursor, etc.) working in this repository.
 Read this whole file before making changes.
 
 ## What this app is
 
-**PriceTide: Scheduled Sales** — an embedded Shopify app (public App Store app, paid subscription).
+**Price Boomerang** — an embedded Shopify app (public App Store app, paid subscription).
 Merchants pick products or collections, a discount (percent or fixed amount, optional .99/.95/whole
 rounding) and a start/end time. At the start the app lowers variant prices and sets a compare-at
 ("was") price; at the end it restores the exact original price and compare-at price.
 
 - Owner: Astha P. Shukla (GitHub `asthapandey06`), repo `shopify-sale-scheduler`.
 - Status: pre-launch. Goal is to pass Shopify App Store review. See `APP_STORE_SUBMISSION.md`.
-- Rename in progress: user-facing name is **PriceTide**. Internal identifiers (`sale-scheduler`,
-  `sale_scheduler`, GraphQL operation names `SaleScheduler…`) may stay as they are.
+- Rename in progress: user-facing name is **Price Boomerang** (was PriceTide). Internal identifiers
+  (`sale-scheduler`, `sale_scheduler`, `pricetide` cloud resources and URLs, GraphQL operation names
+  `PriceTide…`) may stay as they are.
 
 ## Stack
 
@@ -150,7 +151,9 @@ test/           *.test.ts suites + helpers (fake Shopify store, clock).
 - Small, focused commits with clear messages. Run `npm run check` before committing.
 - Don't push to `main` with failing checks. Don't rewrite published history.
 - Dependabot version-update PRs are turned off (no `.github/dependabot.yml`); update dependencies deliberately and test them.
-- `react-router` / `@react-router/*` are pinned at 7.18.2 (template requirement) — don't bump them.
+- `react-router` / `@react-router/*` are pinned at exactly 7.18.7 (template requirement; moved from 7.18.2
+  for security fixes, owner-approved 2026-12-07). Don't bump them without the owner's approval, and always
+  move them all together.
 
 ## Ask before you…
 - Add or change access scopes, billing plans/prices, or webhook subscriptions.

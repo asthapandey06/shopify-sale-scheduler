@@ -566,3 +566,43 @@ test("a snapshot taken by a worker that lost its lease is not saved", async () =
   assert.equal(mem.items.size, 0, "worker-b takes its own snapshot");
   assert.ok(!mem.auditLog.some((e) => e.action === "sale.snapshot"));
 });
+
+test("a thrown HTTP response is recorded with its status, not as [object Response], and still retries", async () => {
+  let failing = true;
+  const store = createFakeStore();
+  const { mem, time, engine, addSale } = setup({
+    gateway: async () => {
+      if (failing) throw new Response(null, { status: 500, statusText: "Internal Server Error" });
+      return store.gateway;
+    },
+  });
+  store.addProduct("gid://shopify/Product/1", [{ id: "gid://shopify/ProductVariant/11", price: "100.00" }]);
+  addSale();
+  const sale = () => mem.sales.get("sale_1")!;
+
+  await engine.tick();
+  assert.equal(sale().status, "ACTIVATING");
+  assert.equal(sale().lastError, "Shopify request failed (HTTP 500 Internal Server Error)");
+
+  failing = false;
+  time.advance(61_000);
+  await engine.tick();
+  assert.equal(sale().status, "ACTIVE");
+
+  failing = true;
+  time.set("2026-11-01T12:00:00Z");
+  await engine.tick();
+  assert.equal(sale().status, "REVERTING");
+  assert.equal(sale().lastError, "Restoring prices, will retry: Shopify request failed (HTTP 500 Internal Server Error)");
+});
+
+test("a thrown value without a message never reaches the merchant as [object ...]", async () => {
+  const { mem, engine, addSale } = setup({
+    gateway: async () => {
+      throw { code: "boom" };
+    },
+  });
+  addSale();
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.lastError, "Unexpected error");
+});

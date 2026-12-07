@@ -80,8 +80,13 @@ function sameCompareAt(a: string | null, b: string | null): boolean {
   return a === null || b === null ? a === b : moneyEquals(a, b);
 }
 
+/** Readable text for `lastError` (shown to merchants) and logs. */
 function errorMessage(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
+  // The Shopify library throws a Response for some HTTP failures; stringified it reads "[object Response]".
+  if (error instanceof Response) {
+    return `Shopify request failed (HTTP ${`${error.status} ${error.statusText}`.trim()})`;
+  }
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "Unexpected error";
   return message.slice(0, 500);
 }
 
@@ -231,14 +236,14 @@ export function createSaleEngine(deps: EngineDeps) {
     return updated;
   }
 
-  /** The merchant paused PriceTide while this sale was starting: undo whatever was written. */
+  /** The merchant paused Price Boomerang while this sale was starting: undo whatever was written. */
   async function rollBackForPause(sale: SaleRecord): Promise<void> {
     const rolledBack = await transition(sale, SALE_STATUS.ACTIVATING, {
       status: SALE_STATUS.REVERTING,
       endsAt: deps.now(),
       attempts: 0,
       nextAttemptAt: null,
-      lastError: "PriceTide was paused while this sale was starting, so its original prices are being restored.",
+      lastError: "Price Boomerang was paused while this sale was starting, so its original prices are being restored.",
     });
     if (rolledBack) await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.paused_while_starting" });
   }
@@ -249,7 +254,7 @@ export function createSaleEngine(deps: EngineDeps) {
     if (sale.status === SALE_STATUS.SCHEDULED && sale.endsAt.getTime() <= now.getTime()) {
       const missed = await transition(sale, SALE_STATUS.SCHEDULED, {
         status: SALE_STATUS.FAILED,
-        lastError: "The sale window passed before it could start (PriceTide was paused, offline or unreachable).",
+        lastError: "The sale window passed before it could start (Price Boomerang was paused, offline or unreachable).",
       });
       if (missed) await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.missed" });
       return;
