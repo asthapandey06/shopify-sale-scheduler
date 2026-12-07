@@ -97,8 +97,9 @@ gcloud run deploy "$SERVICE" \
   --set-env-vars "^|^NODE_ENV=production|SHOPIFY_API_KEY=${SHOPIFY_API_KEY}|SHOPIFY_APP_URL=${APP_URL}|SCOPES=write_products|SUPPORT_EMAIL=${SUPPORT_EMAIL}|APP_OWNER_NAME=${APP_OWNER_NAME}|SCHEDULER_ENABLED=false|LOG_LEVEL=info" \
   --set-secrets "SHOPIFY_API_SECRET=pricetide-shopify-api-secret:latest,DATABASE_URL=pricetide-database-url:latest,DIRECT_URL=pricetide-direct-url:latest,TOKEN_ENCRYPTION_KEYS=pricetide-token-keys:latest,CRON_SECRET=pricetide-cron-secret:latest"
 
+# Google's front end answers 404 for /healthz on run.app addresses, so check a public page instead.
 echo "==> Checking health"
-if curl -fsS --max-time 60 "${APP_URL}/healthz" >/dev/null; then echo "  ${APP_URL}/healthz OK"; else
+if curl -fsS --max-time 60 "${APP_URL}/privacy" >/dev/null; then echo "  ${APP_URL}/privacy OK"; else
   echo "  Health check failed. Logs: gcloud run services logs read $SERVICE --region $REGION --limit 50" >&2; exit 1; fi
 
 echo "==> Cloud Scheduler: POST /jobs/tick every minute"

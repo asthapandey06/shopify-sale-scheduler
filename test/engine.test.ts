@@ -182,6 +182,21 @@ test("activation that keeps failing after partial changes rolls back", async () 
   assert.equal(price("12").price, "50.00");
 });
 
+test("activation that fails for good after a lost write response rolls back instead of failing with prices live", async () => {
+  const { mem, store, time, engine, addSale, price } = setup({ maxActivationAttempts: 1 });
+  addSale();
+  // Shopify applies the write, but the response is lost and bookkeeping never runs: items stay PENDING.
+  store.loseResponses(1);
+  await engine.tick();
+  assert.equal(price("11").price, "80.00");
+  assert.equal(mem.sales.get("sale_1")!.status, "REVERTING", "not FAILED, which nothing would ever revert");
+  time.advance(61_000);
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "COMPLETED");
+  assert.equal(price("11").price, "100.00");
+  assert.equal(price("12").price, "50.00");
+});
+
 test("variants rejected by Shopify are reported but do not block the sale", async () => {
   const { mem, store, time, engine, addSale, price } = setup();
   store.failVariants.add("gid://shopify/ProductVariant/12");
@@ -520,6 +535,22 @@ test("a paused shop's sale whose whole window passed is marked missed, not left 
   assert.equal(mem.sales.get("sale_1")!.status, "FAILED");
   assert.match(mem.sales.get("sale_1")!.lastError ?? "", /window passed/);
   assert.equal(price("11").price, "100.00");
+});
+
+// The Plan page tells merchants this; change its text if this behaviour changes.
+test("a sale whose start passed during a pause starts after resume while its end is still ahead", async () => {
+  const { mem, time, engine, addSale, price } = setup();
+  addSale();
+  mem.setPaused(SHOP, true);
+  time.set("2026-11-01T11:00:00Z"); // start passed, end (12:00) still ahead
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "SCHEDULED");
+  assert.equal(price("11").price, "100.00");
+
+  mem.setPaused(SHOP, false);
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "ACTIVE");
+  assert.notEqual(price("11").price, "100.00");
 });
 
 test("a snapshot taken by a worker that lost its lease is not saved", async () => {

@@ -311,10 +311,12 @@ export function createSaleEngine(deps: EngineDeps) {
       const permanent = error instanceof PermanentError;
 
       if (permanent || attempts >= maxActivationAttempts) {
-        const applied = await repo.listItems(sale.id, [ITEM_STATUS.APPLIED]);
+        // PENDING items count too: a write may have reached Shopify while its response (and our bookkeeping)
+        // was lost. revert() compares live prices, so it leaves never-written variants alone.
+        const applied = await repo.listItems(sale.id, [ITEM_STATUS.APPLIED, ITEM_STATUS.PENDING]);
         let stopped: boolean;
         if (applied.length > 0) {
-          // Some prices already changed: roll them back right away.
+          // Some prices may already have changed: roll them back right away.
           stopped = await transition(sale, SALE_STATUS.ACTIVATING, {
             status: SALE_STATUS.REVERTING,
             endsAt: deps.now(),

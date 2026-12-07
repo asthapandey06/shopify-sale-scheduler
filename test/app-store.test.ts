@@ -2,8 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const ROUTES_DIR = new URL("../app/routes/", import.meta.url).pathname;
+// fileURLToPath, not URL.pathname: pathname gives "/D:/…" on Windows and keeps %20 for spaces.
+const ROUTES_DIR = fileURLToPath(new URL("../app/routes/", import.meta.url));
 
 function routeFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

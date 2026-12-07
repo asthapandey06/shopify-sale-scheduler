@@ -103,7 +103,7 @@ Tempo Sales. Search apps.shopify.com for each before choosing.
 > No external account or login is needed. After installing, approve the test subscription on the Plan page
 > (development stores get a test charge). Then: Create sale → name it, choose "Percentage off" 20%, click
 > "Select products" and choose any product, tick "Start immediately", choose an end time a few minutes
-> ahead, click "Schedule sale". Within about 30 seconds the sale page shows "Running" and the product's price
+> ahead, click "Schedule sale". Within about 1 to 2 minutes the sale page shows "Running" and the product's price
 > drops with a compare-at price. Click "End sale now" (or wait for the end time) to see original prices
 > restored. Cancelling the subscription on the Plan page blocks new sales.
 
@@ -116,7 +116,7 @@ Tempo Sales. Search apps.shopify.com for each before choosing.
 6. Show a scheduled sale and cancelling it; show the Plan page.
 
 **30-second demo cut (real app, for the listing video slot or social).** Record the actual app in your dev
-store; don't speed up the 30-second scheduler wait, cut it instead.
+store; don't speed up the scheduler wait (up to a minute or two), cut it instead.
 
 Prepare first: a dev store with 3 products (one with a compare-at price), PriceTide installed with the test
 plan approved, browser at 100% zoom in a 1920×1080 window, bookmarks bar and other tabs hidden, a clean demo
@@ -139,7 +139,7 @@ Run on a development store with production-like settings (deployed app, real Pos
 
 - [ ] Fresh install → lands on Plan page → approve → Sales page loads with no errors
 - [ ] Decline the charge → back on Plan page, no error screen
-- [ ] Start-now sale → prices change within ~30 s; compare-at correct
+- [ ] Start-now sale → prices change within 1–2 minutes; compare-at correct
 - [ ] Variant that already had a compare-at keeps the higher one; restored exactly after
 - [ ] Variant with no compare-at → compare-at cleared again after the sale (confirms Shopify clears it when
       the app sends `compareAtPrice: null`; not stated in the API docs)
