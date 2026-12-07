@@ -105,13 +105,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       } catch (error) {
         if (error instanceof Response) throw error;
         logger.error("Cancelling the plan while pausing failed", { shop: session.shop, error: error as Error });
-        throw new HttpError(502, "PriceTide is paused, but cancelling your plan didn't work. Please try again.");
+        throw new HttpError(502, "Price Boomerang is paused, but cancelling your plan didn't work. Please try again.");
       }
       await setBillingStatus(session.shop, false, null);
       kickScheduler();
       return data({
         ok: true as const,
-        message: endedSales > 0 ? "PriceTide paused. Restoring prices of running sales…" : "PriceTide paused",
+        message: endedSales > 0 ? "Price Boomerang paused. Restoring prices of running sales…" : "Price Boomerang paused",
         planCancelled: true as const,
       });
     }
@@ -125,7 +125,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       }
       await resumeShop(session.shop);
       kickScheduler();
-      return data({ ok: true as const, message: "PriceTide resumed" });
+      return data({ ok: true as const, message: "Price Boomerang resumed" });
     }
 
     if (intent === "delete-data") {
@@ -166,7 +166,7 @@ export default function Billing() {
   return (
     <s-page heading="Plan">
       {paused && (
-        <s-banner tone="info" heading="PriceTide is paused">
+        <s-banner tone="info" heading="Price Boomerang is paused">
           <s-stack gap="small-200">
             <s-paragraph>
               Your scheduled sales are on hold and won&apos;t start. Your sales and history are kept.{" "}
@@ -180,7 +180,7 @@ export default function Billing() {
             <fetcher.Form method="post">
               <input type="hidden" name="intent" value="resume" />
               <s-button type="submit" variant="primary" loading={busy || undefined}>
-                {hasPlan ? "Resume PriceTide" : "Choose a plan to resume"}
+                {hasPlan ? "Resume Price Boomerang" : "Choose a plan to resume"}
               </s-button>
             </fetcher.Form>
           </s-stack>
@@ -240,7 +240,7 @@ export default function Billing() {
       <s-section heading="Your data">
         <s-stack gap="base">
           <s-paragraph>
-            Thinking of leaving? Choose what happens to your sales first. If you uninstall PriceTide, Shopify asks us
+            Thinking of leaving? Choose what happens to your sales first. If you uninstall Price Boomerang, Shopify asks us
             to erase your data 48 hours later, and we erase it after 30 days at the latest, so it can&apos;t be
             restored after that. If you might come back, pause instead and keep the app installed.
           </s-paragraph>
@@ -248,7 +248,7 @@ export default function Billing() {
           {/* Also offered while paused but still billed (e.g. cancelling the plan failed), to retry. */}
           {(!paused || hasPlan) &&
             (confirmPause ? (
-              <s-banner tone="warning" heading="Pause PriceTide?">
+              <s-banner tone="warning" heading="Pause Price Boomerang?">
                 <s-stack gap="small-200">
                   <s-paragraph>
                     Running sales end now and their original prices are restored. Scheduled sales are kept but
@@ -267,7 +267,7 @@ export default function Billing() {
                 </s-stack>
               </s-banner>
             ) : (
-              <s-button onClick={() => setConfirmPause(true)}>Pause PriceTide (resume later)</s-button>
+              <s-button onClick={() => setConfirmPause(true)}>Pause Price Boomerang (resume later)</s-button>
             ))}
 
           {confirmDelete ? (

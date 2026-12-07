@@ -1,4 +1,4 @@
-# PriceTide runbook
+# Price Boomerang runbook
 
 What to do when something goes wrong in production. Setup and releases are in `DEPLOY.md`; security
 incidents in `SECURITY.md`.
@@ -23,7 +23,7 @@ docker compose --env-file ../.env.production -f compose.prod.yaml logs --no-log-
 
 | Log message | Meaning |
 |---|---|
-| `PriceTide scheduler started` / `Scheduler stopped` | Container start / graceful stop |
+| `Price Boomerang scheduler started` / `Scheduler stopped` | Container start / graceful stop |
 | `Scheduler pass finished` | A pass did work (`processed`, `skippedLocked`, `errors`); idle passes are silent |
 | `Scheduler pass failed` | The whole pass failed (usually the database); retried next interval |
 | `Sale activated` / `Sale activation will retry` / `Sale activation failed` | Start succeeded / transient error, backing off / gave up (rolled back or failed) |
@@ -69,11 +69,11 @@ explain what happened.
 | `lastError` / state | Cause | Fix |
 |---|---|---|
 | "The shop has no active subscription…" | Plan cancelled, declined or frozen | Merchant approves the plan on the Plan page, then creates the sale again (a FAILED sale doesn't restart) |
-| "The sale window passed before it could start (PriceTide was paused, offline or unreachable)" | Scheduler wasn't running at start time, or the shop was paused | Section 4 if the scheduler was down; merchant creates a new sale |
+| "The sale window passed before it could start (Price Boomerang was paused, offline or unreachable)" | Scheduler wasn't running at start time, or the shop was paused | Section 4 if the scheduler was down; merchant creates a new sale |
 | "…more than N variants…" / "…have no variants." | Too many variants (`MAX_VARIANTS_PER_SALE`) or empty selection | Merchant splits the sale / picks other products |
 | `ACTIVATING`, `attempts` 1–4, future `nextAttemptAt` | Transient Shopify error; backing off (1, 2, 4, 8 min…) | Wait. Logs: `Sale activation will retry` with the error |
 | "Could not finish starting the sale, rolling back: …" | Gave up after 5 attempts with some prices already changed | Nothing: it moves to `REVERTING` and restores them. Check it reaches `COMPLETED` |
-| "PriceTide was paused while this sale was starting…" | Merchant paused mid-start | Expected; prices are being restored |
+| "Price Boomerang was paused while this sale was starting…" | Merchant paused mid-start | Expected; prices are being restored |
 | `SCHEDULED` long after `startsAt`, no error | Shop is paused (`Shop.pausedAt` set) or the scheduler is down | Paused: merchant resumes on the Plan page. Otherwise section 4 |
 
 3. Per-variant problems (sale is running but some variants weren't changed): the item list shows
@@ -116,16 +116,16 @@ explain what happened.
    - `APPLIED` in an `ACTIVE` sale → the sale price is expected until `endsAt`.
    - `APPLIED` in a `FAILED` sale → prices still changed (e.g. uninstalled mid-sale): merchant clicks
      **Restore original prices** on that sale.
-   - `CONFLICT` → the price was edited during the sale, so PriceTide left it alone. If the merchant wants
+   - `CONFLICT` → the price was edited during the sale, so Price Boomerang left it alone. If the merchant wants
      the original back, they set `originalPrice` / `originalCompareAtPrice` themselves in the Shopify admin.
    - `REVERTED` → restored to `originalPrice` / `originalCompareAtPrice`. If the price is different now,
      something else changed it afterwards (another app, an import, a staff member): check the product's
      history in the Shopify admin.
    - `SKIPPED` → never changed (see `message`).
-   - No rows → PriceTide never touched this variant.
+   - No rows → Price Boomerang never touched this variant.
 4. Known limitation: only the base variant price changes. Fixed prices in Markets price lists or B2B
    catalogs are not touched, so those can look "wrong" during a sale.
-5. If the data shows a PriceTide bug, give the merchant the exact original prices from the query, open an
+5. If the data shows a Price Boomerang bug, give the merchant the exact original prices from the query, open an
    issue with the sale id (no tokens or personal data), and add a regression test with the fix.
 
 ## 4. The scheduler stopped (sales don't start or end)
