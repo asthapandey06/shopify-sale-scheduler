@@ -28,8 +28,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
   const result = await runTick();
   const purgedShops = await runRetentionPurge();
+  // A skipped or failed pass answers 503 so a cron monitor that only checks status codes alerts.
   return Response.json(
     { ok: result !== null, ...(result ?? {}), purgedShops },
-    { headers: { "Cache-Control": "no-store" } },
+    { status: result === null ? 503 : 200, headers: { "Cache-Control": "no-store" } },
   );
 };

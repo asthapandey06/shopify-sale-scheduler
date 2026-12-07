@@ -1,6 +1,6 @@
 # ---- build stage: full dependencies, compile the app ----
-# Official Node image via AWS public ECR (avoids Docker Hub rate limits and Cloud Shell's mirror).
-FROM public.ecr.aws/docker/library/node:22-alpine AS build
+# Official Node image via Google's Docker Hub mirror (public.ecr.aws rate-limits Cloud Build).
+FROM mirror.gcr.io/library/node:22-alpine AS build
 RUN apk add --no-cache openssl
 WORKDIR /app
 COPY package.json package-lock.json* ./
@@ -9,7 +9,7 @@ COPY . .
 RUN npx prisma generate && npm run build
 
 # ---- runtime stage: production dependencies only, non-root ----
-FROM public.ecr.aws/docker/library/node:22-alpine
+FROM mirror.gcr.io/library/node:22-alpine
 RUN apk add --no-cache openssl tini
 WORKDIR /app
 ENV NODE_ENV=production

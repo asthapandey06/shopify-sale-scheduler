@@ -173,7 +173,9 @@ export default function Billing() {
               {hasPlan
                 ? "Your plan is active: resume to let scheduled sales start again."
                 : "To resume, choose a plan first, then come back here and resume."}{" "}
-              Sales whose start time passed while paused are marked as missed.
+              A sale whose start time passed while paused starts soon after you resume if its end time is still
+              ahead; if its end time has passed too, it is marked as failed. Cancel any sale you no longer want before
+              resuming.
             </s-paragraph>
             <fetcher.Form method="post">
               <input type="hidden" name="intent" value="resume" />
