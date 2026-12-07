@@ -1,17 +1,21 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { data, useActionData, useLoaderData, useNavigation, useSubmit } from "react-router";
+import { data, useActionData, useFetcher, useLoaderData, useNavigation, useSubmit } from "react-router";
 import { SaveBar, useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import { computeSalePrice, fixedDiscountExceedsPrice, type DiscountType, type Rounding } from "../lib/pricing";
 import { addLocalDays, defaultEndFor, toLocalInput } from "../lib/local-datetime";
 import { parseDecimal } from "../lib/money";
+import { logger } from "../lib/logger";
+import { checkShopperView, previewPrices } from "../lib/shopper-view";
 import { LIMITS, discountValueError, parseSaleInput, readJsonBody, type TargetType } from "../lib/validation";
 import { createSale, enforceRateLimit } from "../services/sales.server";
 import { checkPlan } from "../services/plan-check.server";
 import { toErrorResponse, type ActionFailure } from "../services/http.server";
 import { kickScheduler } from "../services/scheduler.server";
+import { createShopifyGateway, fetchVariantNames } from "../services/shopify-gateway.server";
+import { createPrismaSaleRepo } from "../services/sale-repo.server";
 import { ROUNDING_LABEL, formatMoney, subscribeNever } from "../components/ui";
 
 async function requirePlan(request: Request, options: { fresh?: boolean } = {}) {
@@ -32,12 +36,60 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   try {
-    const { session, redirect } = await requirePlan(request, { fresh: true });
+    const { admin, session, redirect } = await requirePlan(request, { fresh: true });
     enforceRateLimit(session.shop);
 
-    const parsed = parseSaleInput(await readJsonBody(request), new Date());
+    const body = await readJsonBody(request);
+
+    // "Preview prices": read-only, and available before the sale has a name or times.
+    if ((body as { intent?: unknown }).intent === "preview") {
+      const now = Date.now();
+      const draft = parseSaleInput(
+        { ...(body as object), name: "Preview", startsAt: new Date(now).toISOString(), endsAt: new Date(now + 86_400_000).toISOString() },
+        new Date(now),
+      );
+      if (!draft.ok) {
+        return data<ActionFailure>({ ok: false, message: Object.values(draft.errors)[0], errors: draft.errors }, { status: 422 });
+      }
+      const { discountType, discountValue, rounding, targetType, targets } = draft.value;
+      const targetIds = targets.map((t) => t.id);
+      const preview = await previewPrices(
+        createShopifyGateway(admin, session.shop),
+        { discountType, discountValue, rounding, targetType, targetIds },
+        {
+          onSaleNow: (ids) => createPrismaSaleRepo().findBusyVariants(session.shop, "", ids),
+          onError: (error) => logger.warn("Price preview failed", { shop: session.shop, error: error as Error }),
+        },
+      );
+      if (!preview) return data<ActionFailure>({ ok: false, message: "Couldn't load prices. Try again." }, { status: 502 });
+      const names = await fetchVariantNames(admin, session.shop, preview.rows.map((r) => r.variantId));
+      return data({
+        ok: true as const,
+        preview: { ...preview, rows: preview.rows.map((r) => ({ ...r, name: names.get(r.variantId) ?? null })) },
+        previewed: reviewKey({ discountType, discountValue, rounding, targetType, targetIds }),
+      });
+    }
+
+    const parsed = parseSaleInput(body, new Date());
     if (!parsed.ok) {
       return data<ActionFailure>({ ok: false, message: "Please fix the highlighted fields.", errors: parsed.errors }, { status: 422 });
+    }
+
+    // Warn once if shoppers would see a bigger discount than the one chosen; "Schedule anyway" sends the flag.
+    if ((body as { confirmShopperView?: unknown }).confirmShopperView !== true) {
+      const { discountType, discountValue, rounding, targetType, targets } = parsed.value;
+      const targetIds = targets.map((t) => t.id);
+      const review = await checkShopperView(
+        createShopifyGateway(admin, session.shop),
+        { discountType, discountValue, rounding, targetType, targetIds },
+        {
+          onSaleNow: (ids) => createPrismaSaleRepo().findBusyVariants(session.shop, "", ids),
+          onError: (error) => logger.warn("Shopper view check skipped", { shop: session.shop, error: error as Error }),
+        },
+      );
+      if (review && review.affected > 0) {
+        return data({ ok: true as const, review, reviewed: reviewKey({ discountType, discountValue, rounding, targetType, targetIds }) });
+      }
     }
 
     const id = await createSale(session.shop, parsed.value);
@@ -47,6 +99,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     return toErrorResponse(error, { route: "sales.new" });
   }
 };
+
+/** Identifies what a warning was about, so it disappears as soon as the merchant changes any of it. */
+function reviewKey(input: { discountType: string; discountValue: string; rounding: string; targetType: string; targetIds: string[] }): string {
+  return JSON.stringify([input.discountType, input.discountValue, input.rounding, input.targetType, [...input.targetIds].sort()]);
+}
 
 type Picked = {
   id: string;
@@ -211,7 +268,39 @@ export default function NewSale() {
     setEdited({});
   };
 
-  const onSubmit = () => {
+  const currentKey = reviewKey({
+    discountType,
+    discountValue: discountValue.trim(),
+    rounding,
+    targetType,
+    targetIds: targets.map((t) => t.id),
+  });
+  const [dismissed, setDismissed] = useState<unknown>(null);
+  const warning =
+    actionData && "review" in actionData && actionData.reviewed === currentKey && dismissed !== actionData ? actionData.review : null;
+
+  // A fetcher, so previewing never touches the save bar or the submit state.
+  const previewer = useFetcher<typeof action>();
+  const previewing = previewer.state !== "idle";
+  const previewData = previewer.data;
+  const preview = previewData && "preview" in previewData && previewData.previewed === currentKey ? previewData.preview : null;
+  const previewError = !previewing && previewData && !previewData.ok ? previewData.message : null;
+  const onPreview = () => {
+    if (previewing || valueError) return;
+    previewer.submit(
+      {
+        intent: "preview",
+        discountType,
+        discountValue: discountValue.trim(),
+        rounding,
+        targetType,
+        targets: targets.map(({ id, title }) => ({ id, title })),
+      },
+      { method: "post", encType: "application/json" },
+    );
+  };
+
+  const onSubmit = (confirmShopperView = false) => {
     // The save bar button calls this too: ignore double clicks and values the form already flags.
     if (submitting || valueError) return;
     submit(
@@ -224,6 +313,7 @@ export default function NewSale() {
         targets: targets.map(({ id, title }) => ({ id, title })),
         startsAt: startNow ? new Date().toISOString() : localInputToIso(startsAt),
         endsAt: localInputToIso(endsAt),
+        confirmShopperView,
       },
       { method: "post", encType: "application/json" },
     );
@@ -240,19 +330,53 @@ export default function NewSale() {
     }
   }, [actionData, shopify]);
 
+  // The primary button is far from the banner on small screens: bring the warning into view.
+  useEffect(() => {
+    if (!actionData || !("review" in actionData)) return;
+    requestAnimationFrame(() => document.querySelector("[data-shopper-warning]")?.scrollIntoView({ behavior: "smooth", block: "center" }));
+  }, [actionData]);
+
   return (
     <s-page heading="Create sale">
-      <s-button slot="primary-action" variant="primary" onClick={onSubmit} loading={submitting || undefined}>
+      <s-button slot="primary-action" variant="primary" onClick={() => onSubmit()} loading={submitting || undefined}>
         Schedule sale
       </s-button>
 
       {/* Contextual save bar: signals unsaved input and asks before the merchant navigates away. */}
       <SaveBar id="new-sale-save-bar" open={dirty && !submitting} discardConfirmation>
-        <button {...{ variant: "primary" }} onClick={onSubmit}>
+        <button {...{ variant: "primary" }} onClick={() => onSubmit()}>
           Schedule sale
         </button>
         <button onClick={discard}>Discard</button>
       </SaveBar>
+
+      {warning && (
+        <s-banner tone="warning" heading="Shoppers will see a bigger discount than you chose" data-shopper-warning="true">
+          <s-stack gap="base">
+            <s-paragraph>
+              {warning.affected} of {warning.checked} {warning.checked === 1 ? "variant" : "variants"} checked{" "}
+              {warning.affected === 1 ? "already has" : "already have"} a higher compare-at (“was”) price, which stays during the sale.
+              {warning.partial ? " Only part of your selection was checked." : ""}
+            </s-paragraph>
+            <s-unordered-list>
+              {warning.examples.map((example, index) => (
+                <s-list-item key={index}>
+                  {targets.find((t) => t.id === example.productId)?.title ?? "A product"}: you give {example.givenPercent}% off, shoppers
+                  see {example.shownPercent}% off ({formatMoney(example.salePrice, warning.currencyCode)}, was{" "}
+                  {formatMoney(example.compareAtPrice, warning.currencyCode)})
+                </s-list-item>
+              ))}
+            </s-unordered-list>
+            <s-paragraph>To avoid this, correct the compare-at price on the product in Shopify, or schedule the sale as it is.</s-paragraph>
+            <s-stack direction="inline" gap="base">
+              <s-button variant="primary" onClick={() => onSubmit(true)} loading={submitting || undefined}>
+                Schedule anyway
+              </s-button>
+              <s-button onClick={() => setDismissed(actionData)}>Go back and edit</s-button>
+            </s-stack>
+          </s-stack>
+        </s-banner>
+      )}
 
       <s-section heading="Details">
         <s-stack gap="base">
@@ -368,6 +492,48 @@ export default function NewSale() {
             Every variant gets the discount. Variants already in another running sale are skipped
             {targetType === "COLLECTIONS" ? ", and draft or archived products in a collection are left out." : "."}
           </s-text>
+        </s-stack>
+      </s-section>
+
+      <s-section heading="Preview">
+        <s-stack gap="base">
+          <s-button icon="view" onClick={onPreview} loading={previewing || undefined} disabled={targets.length === 0 || undefined}>
+            Preview prices
+          </s-button>
+          {targets.length === 0 && <s-text color="subdued">Select products or collections to preview their sale prices.</s-text>}
+          {previewError && <s-text tone="critical">{previewError}</s-text>}
+          {preview && preview.rows.length === 0 && <s-text>No variants found in your selection.</s-text>}
+          {preview && preview.rows.length > 0 && (
+            <>
+              <s-table>
+                <s-table-header-row>
+                  <s-table-header listSlot="primary">Variant</s-table-header>
+                  <s-table-header>Now</s-table-header>
+                  <s-table-header>Sale price</s-table-header>
+                  <s-table-header listSlot="secondary">Shoppers see</s-table-header>
+                </s-table-header-row>
+                <s-table-body>
+                  {preview.rows.map((row) => (
+                    <s-table-row key={row.variantId}>
+                      <s-table-cell>{row.name ?? targets.find((t) => t.id === row.productId)?.title ?? "Variant"}</s-table-cell>
+                      <s-table-cell>{formatMoney(row.price, preview.currencyCode)}</s-table-cell>
+                      <s-table-cell>{row.salePrice === null ? "—" : formatMoney(row.salePrice, preview.currencyCode)}</s-table-cell>
+                      <s-table-cell>
+                        {row.wasPrice === null
+                          ? row.note
+                          : `${row.shownPercent}% off, was ${formatMoney(row.wasPrice, preview.currencyCode)}` +
+                            (row.shownPercent > row.givenPercent ? ` (you give ${row.givenPercent}%)` : "")}
+                      </s-table-cell>
+                    </s-table-row>
+                  ))}
+                </s-table-body>
+              </s-table>
+              <s-text color="subdued">
+                Based on today&apos;s prices; nothing has changed in your store.
+                {preview.partial ? ` Only the first ${preview.rows.length} variants are shown.` : ""}
+              </s-text>
+            </>
+          )}
         </s-stack>
       </s-section>
 
