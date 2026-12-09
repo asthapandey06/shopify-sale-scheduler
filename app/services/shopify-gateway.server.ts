@@ -149,6 +149,26 @@ export function createShopifyGateway(
     },
 
     async setCodeBlock(variantIds: string[], blocked: boolean) {
+      if (!blocked) {
+        // Delete the marker rather than writing false, so no leftover metafield stays on the variants.
+        // Deleting one that isn't there is not an error.
+        for (let i = 0; i < variantIds.length; i += METAFIELD_PAGE) {
+          const data = await query<{ metafieldsDelete: { userErrors: { message: string }[] } | null }>(
+            `#graphql
+            mutation SaleAheadUnmarkVariants($metafields: [MetafieldIdentifierInput!]!) {
+              metafieldsDelete(metafields: $metafields) { userErrors { message } }
+            }`,
+            {
+              metafields: variantIds
+                .slice(i, i + METAFIELD_PAGE)
+                .map((ownerId) => ({ ownerId, namespace: CODE_BLOCK_NAMESPACE, key: CODE_BLOCK_KEY })),
+            },
+          );
+          const message = data.metafieldsDelete ? data.metafieldsDelete.userErrors[0]?.message : "Shopify did not confirm the change";
+          if (message) throw new Error(`Couldn't clear the discount code setting on products: ${message}`);
+        }
+        return;
+      }
       for (let i = 0; i < variantIds.length; i += METAFIELD_PAGE) {
         const data = await query<{ metafieldsSet: { userErrors: { message: string }[] } | null }>(
           `#graphql
