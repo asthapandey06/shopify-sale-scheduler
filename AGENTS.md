@@ -1,18 +1,18 @@
-# AGENTS.md — Price Boomerang (Shopify app)
+# AGENTS.md — SaleAhead (Shopify app)
 
 Instructions for AI coding agents (Claude Code, Codex, Cursor, etc.) working in this repository.
 Read this whole file before making changes.
 
 ## What this app is
 
-**Price Boomerang** — an embedded Shopify app (public App Store app, paid subscription).
+**SaleAhead** — an embedded Shopify app (public App Store app, paid subscription).
 Merchants pick products or collections, a discount (percent or fixed amount, optional .99/.95/whole
 rounding) and a start/end time. At the start the app lowers variant prices and sets a compare-at
 ("was") price; at the end it restores the exact original price and compare-at price.
 
 - Owner: Astha P. Shukla (GitHub `asthapandey06`), repo `shopify-sale-scheduler`.
 - Status: pre-launch. Goal is to pass Shopify App Store review. See `APP_STORE_SUBMISSION.md`.
-- Rename in progress: user-facing name is **Price Boomerang** (was PriceTide). Internal identifiers
+- Rename in progress: user-facing name is **SaleAhead** (was PriceTide). Internal identifiers
   (`sale-scheduler`, `sale_scheduler`, `pricetide` cloud resources and URLs, GraphQL operation names
   `PriceTide…`) may stay as they are.
 
@@ -87,7 +87,8 @@ test/           *.test.ts suites + helpers (fake Shopify store, clock).
 - Validate all client input through `app/lib/validation.ts` (allow-lists, length/size limits, GID format).
 - Never log tokens, sessions, request bodies or secrets. Use `logger` (it redacts), not `console.log`.
 - Access/refresh tokens are encrypted at rest via `EncryptedSessionStorage`; don't bypass it.
-- Access scopes: **`write_products` only**. Do not add scopes without explicit approval from the owner.
+- Access scopes: **`write_products` and `write_discounts` only** (`write_discounts`, owner-approved 2026-12-08, is only
+  for the stacking warning and the code-rejecting Function). Do not add scopes without explicit approval from the owner.
 - Return generic errors to the client (`toErrorResponse`); details go to server logs only.
 - Never commit `.env`, keys, tokens or `graphify-out/`.
 

@@ -4,6 +4,7 @@ FROM mirror.gcr.io/library/node:22-alpine AS build
 RUN apk add --no-cache openssl
 WORKDIR /app
 COPY package.json package-lock.json* ./
+COPY extensions/saleahead-no-codes/package.json extensions/saleahead-no-codes/
 RUN npm ci && npm cache clean --force
 COPY . .
 RUN npx prisma generate && npm run build
@@ -15,6 +16,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json* ./
 COPY prisma ./prisma
+COPY extensions/saleahead-no-codes/package.json extensions/saleahead-no-codes/
 # The Prisma client is generated at build time, so the app files can stay root-owned and read-only for
 # the node user (no chown: that would duplicate node_modules in another layer).
 RUN npm ci --omit=dev && npx prisma generate && npm cache clean --force

@@ -85,7 +85,7 @@ export function startScheduler(): void {
   state.timer.unref?.();
   state.purgeTimer = setInterval(() => void runRetentionPurge(), PURGE_INTERVAL_MS);
   state.purgeTimer.unref?.();
-  logger.info("Price Boomerang scheduler started", { intervalMs: config.schedulerIntervalMs });
+  logger.info("SaleAhead scheduler started", { intervalMs: config.schedulerIntervalMs });
 
   const shutdown = async (signal: string) => {
     if (state.timer) clearInterval(state.timer);

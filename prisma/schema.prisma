@@ -67,6 +67,8 @@ model Sale {
   targets       String
   startsAt      DateTime
   endsAt        DateTime
+  // Reject discount codes at checkout while this sale's prices are in the cart.
+  blockCodes    Boolean    @default(false)
   currencyCode  String?
   attempts      Int        @default(0)
   nextAttemptAt DateTime?

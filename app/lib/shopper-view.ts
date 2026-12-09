@@ -6,6 +6,7 @@
 import { divRoundHalfUp, parseDecimal } from "./money.ts";
 import { computeSalePrice, type DiscountType, type Rounding } from "./pricing.ts";
 import type { AdminGateway, VariantPrice } from "./sale-types.ts";
+import { reviewStacking, type DiscountReader, type StackingReview } from "./stacking.ts";
 import type { TargetType } from "./validation.ts";
 
 /** Bounds on the lookup, so scheduling stays quick for large selections. */
@@ -121,16 +122,9 @@ interface Found {
   partial: boolean;
 }
 
-/** Reads current prices. Returns null when the lookup fails or takes too long. */
-async function lookUp(gateway: Gateway, request: ShopperCheckRequest, limit: number, options: LookupOptions): Promise<Found | null> {
+/** Runs a lookup. Returns null when it fails or takes too long. */
+async function within<T>(options: LookupOptions, read: () => Promise<T>): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const read = async (): Promise<Found> => {
-    const currencyCode = await gateway.getShopCurrency();
-    const all = await gateway.listTargetVariants(request.targetType, [...request.targetIds], limit);
-    const variants = all.slice(0, limit);
-    const busy = (await options.onSaleNow?.(variants.map((v) => v.id))) ?? new Set<string>();
-    return { currencyCode, variants, busy, partial: all.length > limit };
-  };
   try {
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error("Price lookup timed out")), options.timeoutMs ?? LOOKUP_TIMEOUT_MS);
@@ -144,19 +138,51 @@ async function lookUp(gateway: Gateway, request: ShopperCheckRequest, limit: num
   }
 }
 
+/** Reads current prices. */
+function lookUp(gateway: Gateway, request: ShopperCheckRequest, limit: number, options: LookupOptions): Promise<Found | null> {
+  return within(options, async () => {
+    const currencyCode = await gateway.getShopCurrency();
+    const all = await gateway.listTargetVariants(request.targetType, [...request.targetIds], limit);
+    const variants = all.slice(0, limit);
+    const busy = (await options.onSaleNow?.(variants.map((v) => v.id))) ?? new Set<string>();
+    return { currencyCode, variants, busy, partial: all.length > limit };
+  });
+}
+
 /**
  * Reviews current prices. Returns null when they can't be read: the check is advice, so it must never stop a merchant
  * from scheduling.
  */
 export async function checkShopperView(gateway: Gateway, request: ShopperCheckRequest, options: LookupOptions = {}): Promise<ShopperCheck | null> {
+  return (await checkSale(gateway, null, request, options)).shopper;
+}
+
+export type StackingCheck = StackingReview & { currencyCode: string };
+
+export interface SaleCheck {
+  shopper: ShopperCheck | null;
+  /** Null when not asked for, or when discounts can't be read. */
+  stacking: StackingCheck | null;
+}
+
+/** Both pre-scheduling checks from one price lookup. Either one failing leaves the other, and scheduling, untouched. */
+export async function checkSale(
+  gateway: Gateway,
+  discounts: { reader: DiscountReader; startsAt: Date; endsAt: Date } | null,
+  request: ShopperCheckRequest,
+  options: LookupOptions = {},
+): Promise<SaleCheck> {
   const found = await lookUp(gateway, request, options.limit ?? CHECK_LIMIT, options);
-  if (!found) return null;
+  if (!found) return { shopper: null, stacking: null };
   const { currencyCode, variants, busy, partial } = found;
-  const review = reviewShownDiscounts(
-    variants.filter((v) => !busy.has(v.id)),
-    { ...request, currencyCode },
-  );
-  return { ...review, currencyCode, partial };
+  const free = variants.filter((v) => !busy.has(v.id));
+  const terms = { ...request, currencyCode };
+  const shopper = { ...reviewShownDiscounts(free, terms), currencyCode, partial };
+  if (!discounts) return { shopper, stacking: null };
+
+  const { reader, startsAt, endsAt } = discounts;
+  const review = await within(options, () => reviewStacking(reader, free, { ...terms, startsAt, endsAt }));
+  return { shopper, stacking: review && { ...review, currencyCode, partial: review.partial || partial } };
 }
 
 /** What each variant would cost during the sale, based on today's prices. Returns null when they can't be read. */

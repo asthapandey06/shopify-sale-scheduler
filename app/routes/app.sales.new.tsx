@@ -8,7 +8,10 @@ import { computeSalePrice, fixedDiscountExceedsPrice, type DiscountType, type Ro
 import { addLocalDays, defaultEndFor, toLocalInput } from "../lib/local-datetime";
 import { parseDecimal } from "../lib/money";
 import { logger } from "../lib/logger";
-import { checkShopperView, previewPrices } from "../lib/shopper-view";
+import { checkSale, previewPrices } from "../lib/shopper-view";
+import type { StackedDiscount } from "../lib/stacking";
+import { createDiscountReader } from "../services/discount-reader.server";
+import { ensureCodeBlockDiscount } from "../services/code-block.server";
 import { LIMITS, discountValueError, parseSaleInput, readJsonBody, type TargetType } from "../lib/validation";
 import { createSale, enforceRateLimit } from "../services/sales.server";
 import { checkPlan } from "../services/plan-check.server";
@@ -75,20 +78,39 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       return data<ActionFailure>({ ok: false, message: "Please fix the highlighted fields.", errors: parsed.errors }, { status: 422 });
     }
 
-    // Warn once if shoppers would see a bigger discount than the one chosen; "Schedule anyway" sends the flag.
-    if ((body as { confirmShopperView?: unknown }).confirmShopperView !== true) {
-      const { discountType, discountValue, rounding, targetType, targets } = parsed.value;
+    // Warn once if shoppers would see a bigger discount than chosen, or other discounts would apply on top.
+    // "Schedule anyway" sends the flag.
+    if ((body as { confirmWarnings?: unknown }).confirmWarnings !== true) {
+      const { discountType, discountValue, rounding, targetType, targets, startsAt, endsAt } = parsed.value;
       const targetIds = targets.map((t) => t.id);
-      const review = await checkShopperView(
+      const { shopper, stacking } = await checkSale(
         createShopifyGateway(admin, session.shop),
+        { reader: createDiscountReader(admin, session.shop), startsAt, endsAt },
         { discountType, discountValue, rounding, targetType, targetIds },
         {
           onSaleNow: (ids) => createPrismaSaleRepo().findBusyVariants(session.shop, "", ids),
-          onError: (error) => logger.warn("Shopper view check skipped", { shop: session.shop, error: error as Error }),
+          onError: (error) => logger.warn("Pre-sale check skipped", { shop: session.shop, error: error as Error }),
         },
       );
-      if (review && review.affected > 0) {
+      const review = {
+        shopper: shopper && shopper.affected > 0 ? shopper : null,
+        stacking: stacking && stacking.discounts.length > 0 ? stacking : null,
+      };
+      if (review.shopper || review.stacking) {
         return data({ ok: true as const, review, reviewed: reviewKey({ discountType, discountValue, rounding, targetType, targetIds }) });
+      }
+    }
+
+    // Set up before saving the sale, so a sale is never promised "no codes" without the means to do it.
+    if (parsed.value.blockCodes) {
+      try {
+        await ensureCodeBlockDiscount(admin, session.shop);
+      } catch (error) {
+        logger.error("Code blocking setup failed", { shop: session.shop, error: error as Error });
+        return data<ActionFailure>(
+          { ok: false, message: "Couldn't set up discount code blocking. Try again, or allow discount codes for this sale." },
+          { status: 502 },
+        );
       }
     }
 
@@ -128,6 +150,22 @@ function lowestVariantPrice(resource: unknown): string | undefined {
     return n === null ? [] : [{ p, n }];
   });
   return parsed.length > 0 ? parsed.reduce((a, b) => (b.n < a.n ? b : a)).p : undefined;
+}
+
+/** One line of the "applies on top" warning. */
+function stackedText(discount: StackedDiscount, product: string, currencyCode: string): string {
+  const { value, example, automatic, label } = discount;
+  const name = automatic ? `Automatic discount “${label}”` : `Code ${label}`;
+  const off =
+    value.type === "percentage"
+      ? `${Math.round(value.fraction * 100)}% off`
+      : `${formatMoney(value.amount, currencyCode)} off${value.eachItem ? " each item" : " the order"}`;
+  if (example.finalPrice === null) return `${name}: takes ${off}, on top of the sale.`;
+  return (
+    `${name}: takes another ${off}. ${product} goes ${formatMoney(example.price, currencyCode)} → ` +
+    `${formatMoney(example.salePrice, currencyCode)} (sale, ${example.salePercent}% off) → ` +
+    `${formatMoney(example.finalPrice, currencyCode)} (${example.totalPercent}% off in total).`
+  );
 }
 
 const DEFAULT_DAYS = 2;
@@ -181,6 +219,7 @@ export default function NewSale() {
   const [targetType, setTargetType] = useState<TargetType>("PRODUCTS");
   const [targets, setTargets] = useState<Picked[]>([]);
   const [startNow, setStartNow] = useState(false);
+  const [allowCodes, setAllowCodes] = useState(false);
   // Defaults depend on the browser's clock and time zone, so they are empty on the server
   // and filled in after hydration. null means the merchant hasn't edited the field yet.
   const defaults = useSyncExternalStore(subscribeNever, getDefaultTimes, () => NO_DEFAULT_TIMES);
@@ -252,6 +291,7 @@ export default function NewSale() {
     discountValue !== "20" ||
     rounding !== "NONE" ||
     startNow ||
+    allowCodes ||
     startsAtInput !== null ||
     endsAtInput !== null;
 
@@ -263,6 +303,7 @@ export default function NewSale() {
     setTargetType("PRODUCTS");
     setTargets([]);
     setStartNow(false);
+    setAllowCodes(false);
     setStartsAt(null);
     setEndsAt(null);
     setEdited({});
@@ -300,7 +341,7 @@ export default function NewSale() {
     );
   };
 
-  const onSubmit = (confirmShopperView = false) => {
+  const onSubmit = (confirmWarnings = false) => {
     // The save bar button calls this too: ignore double clicks and values the form already flags.
     if (submitting || valueError) return;
     submit(
@@ -313,7 +354,8 @@ export default function NewSale() {
         targets: targets.map(({ id, title }) => ({ id, title })),
         startsAt: startNow ? new Date().toISOString() : localInputToIso(startsAt),
         endsAt: localInputToIso(endsAt),
-        confirmShopperView,
+        allowCodes,
+        confirmWarnings,
       },
       { method: "post", encType: "application/json" },
     );
@@ -351,23 +393,58 @@ export default function NewSale() {
       </SaveBar>
 
       {warning && (
-        <s-banner tone="warning" heading="Shoppers will see a bigger discount than you chose" data-shopper-warning="true">
+        <s-banner tone="warning" heading="Check this sale before scheduling" data-shopper-warning="true">
           <s-stack gap="base">
-            <s-paragraph>
-              {warning.affected} of {warning.checked} {warning.checked === 1 ? "variant" : "variants"} checked{" "}
-              {warning.affected === 1 ? "already has" : "already have"} a higher compare-at (“was”) price, which stays during the sale.
-              {warning.partial ? " Only part of your selection was checked." : ""}
-            </s-paragraph>
-            <s-unordered-list>
-              {warning.examples.map((example, index) => (
-                <s-list-item key={index}>
-                  {targets.find((t) => t.id === example.productId)?.title ?? "A product"}: you give {example.givenPercent}% off, shoppers
-                  see {example.shownPercent}% off ({formatMoney(example.salePrice, warning.currencyCode)}, was{" "}
-                  {formatMoney(example.compareAtPrice, warning.currencyCode)})
-                </s-list-item>
-              ))}
-            </s-unordered-list>
-            <s-paragraph>To avoid this, correct the compare-at price on the product in Shopify, or schedule the sale as it is.</s-paragraph>
+            {warning.stacking && (
+              <>
+                <s-heading>Other discounts will apply on top of the sale prices</s-heading>
+                <s-unordered-list>
+                  {warning.stacking.discounts.map((discount, index) => (
+                    <s-list-item key={index}>
+                      {stackedText(
+                        discount,
+                        targets.find((t) => t.id === discount.example.productId)?.title ?? "A product",
+                        warning.stacking!.currencyCode,
+                      )}
+                    </s-list-item>
+                  ))}
+                  {warning.stacking.more > 0 && <s-list-item>…and {warning.stacking.more} more</s-list-item>}
+                </s-unordered-list>
+                {!allowCodes && (
+                  <s-paragraph>
+                    This sale is set to reject discount codes at checkout. Automatic discounts still apply, and so does any
+                    code Shopify doesn&apos;t let apps reject.
+                  </s-paragraph>
+                )}
+                <s-paragraph>
+                  Minimum purchase or customer limits on a discount may narrow who gets it. Buy X get Y, free shipping and
+                  app discounts aren&apos;t checked.
+                  {warning.stacking.partial ? " Only some discounts or products could be checked." : ""} To avoid this, change
+                  or end the discount in Shopify.
+                </s-paragraph>
+              </>
+            )}
+            {warning.shopper && (
+              <>
+                <s-heading>Shoppers will see a bigger discount than you chose</s-heading>
+                <s-paragraph>
+                  {warning.shopper.affected} of {warning.shopper.checked} {warning.shopper.checked === 1 ? "variant" : "variants"}{" "}
+                  checked {warning.shopper.affected === 1 ? "already has" : "already have"} a higher compare-at (“was”) price,
+                  which stays during the sale.
+                  {warning.shopper.partial ? " Only part of your selection was checked." : ""}
+                </s-paragraph>
+                <s-unordered-list>
+                  {warning.shopper.examples.map((example, index) => (
+                    <s-list-item key={index}>
+                      {targets.find((t) => t.id === example.productId)?.title ?? "A product"}: you give {example.givenPercent}% off,
+                      shoppers see {example.shownPercent}% off ({formatMoney(example.salePrice, warning.shopper!.currencyCode)}, was{" "}
+                      {formatMoney(example.compareAtPrice, warning.shopper!.currencyCode)})
+                    </s-list-item>
+                  ))}
+                </s-unordered-list>
+                <s-paragraph>To avoid this, correct the compare-at price on the product in Shopify.</s-paragraph>
+              </>
+            )}
             <s-stack direction="inline" gap="base">
               <s-button variant="primary" onClick={() => onSubmit(true)} loading={submitting || undefined}>
                 Schedule anyway
@@ -495,6 +572,24 @@ export default function NewSale() {
         </s-stack>
       </s-section>
 
+      <s-section heading="Discount codes">
+        <s-stack gap="base">
+          <s-switch
+            label="Allow discount codes on sale products"
+            checked={allowCodes || undefined}
+            onChange={(e) => {
+              setDismissed(actionData);
+              setAllowCodes(e.currentTarget.checked);
+            }}
+          ></s-switch>
+          <s-text color="subdued">
+            {allowCodes
+              ? "On: shoppers can use discount codes on top of the sale prices."
+              : "Off: while a sale item is in the cart, codes are rejected for the whole order, including full-price items. Automatic discounts still apply, and so does any code Shopify doesn't let apps reject."}
+          </s-text>
+        </s-stack>
+      </s-section>
+
       <s-section heading="Preview">
         <s-stack gap="base">
           <s-button icon="view" onClick={onPreview} loading={previewing || undefined} disabled={targets.length === 0 || undefined}>
@@ -542,7 +637,10 @@ export default function NewSale() {
           <s-checkbox
             label="Start immediately"
             checked={startNow || undefined}
-            onChange={(e) => setStartNow(e.currentTarget.checked)}
+            onChange={(e) => {
+              setDismissed(actionData); // which discounts overlap depends on the times
+              setStartNow(e.currentTarget.checked);
+            }}
           ></s-checkbox>
 
           {!startNow && (
@@ -555,6 +653,7 @@ export default function NewSale() {
                 onChange={(e) => {
                   touch("startsAt");
                   touch("endsAt");
+                  setDismissed(actionData);
                   setStartsAt(e.currentTarget.value);
                 }}
                 aria-invalid={Boolean(errorFor("startsAt"))}
@@ -575,6 +674,7 @@ export default function NewSale() {
               value={endsAt}
               onChange={(e) => {
                 touch("endsAt");
+                setDismissed(actionData);
                 setEndsAt(e.currentTarget.value);
               }}
               aria-invalid={Boolean(errorFor("endsAt"))}

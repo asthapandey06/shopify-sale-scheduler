@@ -22,6 +22,8 @@ export interface SaleInput {
   targets: SaleTarget[];
   startsAt: Date;
   endsAt: Date;
+  /** True unless the merchant switched discount codes on for this sale. */
+  blockCodes: boolean;
 }
 
 export type ValidationResult<T> = { ok: true; value: T } | { ok: false; errors: Record<string, string> };
@@ -161,6 +163,7 @@ export function parseSaleInput(raw: unknown, now: Date): ValidationResult<SaleIn
       rounding: rounding as Rounding,
       targetType: targetType as TargetType,
       targets,
+      blockCodes: body.allowCodes !== true,
       // A start time slightly in the past means "start now".
       startsAt: startsAt!.getTime() < now.getTime() ? now : startsAt!,
       endsAt: endsAt!,

@@ -1,0 +1,18 @@
+query CartInput {
+  cart {
+    lines {
+      merchandise {
+        __typename
+        ... on ProductVariant {
+          noCodes: metafield(key: "no_codes") {
+            value
+          }
+        }
+      }
+    }
+  }
+  enteredDiscountCodes {
+    code
+    rejectable
+  }
+}

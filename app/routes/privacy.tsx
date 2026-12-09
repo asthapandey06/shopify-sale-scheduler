@@ -14,7 +14,7 @@ export const loader = async () => ({
   ownerName: config.ownerName,
 });
 
-export const meta = () => [{ title: "Privacy policy — Price Boomerang" }];
+export const meta = () => [{ title: "Privacy policy — SaleAhead" }];
 
 const s = {
   main: {
@@ -76,10 +76,10 @@ export default function Privacy() {
 
   return (
     <main style={s.main}>
-      <h1>Privacy policy — Price Boomerang</h1>
-      <p>Last updated: December 7, 2026</p>
+      <h1>Privacy policy — SaleAhead</h1>
+      <p>Last updated: December 8, 2026</p>
       <p>
-        Price Boomerang (“the app”) is a Shopify app that schedules sales: it lowers product prices at a start time and
+        SaleAhead (“the app”) is a Shopify app that schedules sales: it lowers product prices at a start time and
         restores them at an end time. It is provided by {ownerName} (“we”, “us”). This policy explains what information
         we handle when you (“the merchant”) install and use the app, visit its web pages or contact us.
       </p>
@@ -87,8 +87,8 @@ export default function Privacy() {
       <Section title="1. Summary">
         <ul>
           <li>
-            The app’s only Shopify permission is to read and update products. It does <strong>not</strong> access your
-            customers, orders, checkouts or payment details.
+            The app’s Shopify permissions are to read and update products, and to read and create discounts. It does{" "}
+            <strong>not</strong> access your customers, orders, checkouts or payment details.
           </li>
           <li>We store your store’s domain, the access Shopify grants us, your sales and the prices needed to restore them.</li>
           <li>We do not sell your information, use it for advertising, or use analytics or tracking tools.</li>
@@ -104,6 +104,7 @@ export default function Privacy() {
             ["Store identity", "Your myshopify.com domain, store currency, and whether it is a development store.", "Domain and development-store status, yes. Currency is saved with each sale."],
             ["App access", "Access and refresh tokens, granted permission and expiry times.", "Yes. Tokens are encrypted."],
             ["Products and collections", "IDs, titles, variant names, prices, compare-at prices and collection membership.", "Only what a sale needs (see below). Previews are not saved."],
+            ["Discounts", "Titles, codes, values, dates and which products or collections they apply to.", "No. Read when you schedule a sale, to warn you. If a sale rejects codes, we create one automatic discount (worth nothing) that runs that check."],
             ["Subscription", "Plan name and whether it is active.", "Yes. Shopify handles payment; we never receive card or bank details."],
           ]}
         />
@@ -115,6 +116,7 @@ export default function Privacy() {
             For each variant in a sale that has started: product and variant IDs, price and compare-at price before and
             during the sale, and what happened to it (for example restored, skipped or edited by you).
           </li>
+          <li>Whether each sale allows discount codes. While a sale that doesn’t is running, we add a yes/no marker to its variants in your store.</li>
           <li>An activity log of actions on your store’s sales and app settings, with the time, and error messages when something fails.</li>
           <li>App status such as install and uninstall times, and whether you have paused the app.</li>
         </ul>
@@ -206,7 +208,7 @@ export default function Privacy() {
       <Section title="7. Security">
         <p>
           Connections to the app use HTTPS. Shopify access and refresh tokens are additionally encrypted in the database,
-          and application secrets are held in a secrets manager. The app asks for the minimum Shopify permission it
+          and application secrets are held in a secrets manager. The app asks only for the Shopify permissions it
           needs, verifies that notifications come from Shopify, and limits each store to its own data. No system is
           completely secure, so we can’t guarantee absolute security.
         </p>
@@ -249,7 +251,7 @@ export default function Privacy() {
 
       <Section title="12. Contact">
         <p>
-          {ownerName}, the operator of Price Boomerang. Privacy questions and requests: {contact}.
+          {ownerName}, the operator of SaleAhead. Privacy questions and requests: {contact}.
         </p>
       </Section>
     </main>

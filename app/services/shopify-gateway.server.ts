@@ -15,6 +15,8 @@ const MAX_THROTTLE_RETRIES = 6;
 const VARIANT_PAGE = 250;
 const PRODUCT_PAGE = 250;
 const NODES_PAGE = 100;
+/** Shopify's limit for one metafieldsSet call. */
+const METAFIELD_PAGE = 25;
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -29,13 +31,9 @@ export function isThrottled(error: unknown): boolean {
   return typeof e?.message === "string" && /throttled/i.test(e.message);
 }
 
-export function createShopifyGateway(
-  admin: Pick<AdminApiContext, "graphql">,
-  shop: string,
-  options: { sleep?: (ms: number) => Promise<void> } = {},
-): AdminGateway {
-  const sleep = options.sleep ?? defaultSleep;
-  async function query<T>(operation: string, variables: Record<string, unknown> = {}): Promise<T> {
+/** A GraphQL call that returns `data` and backs off when Shopify throttles. */
+export function createQuery(admin: Pick<AdminApiContext, "graphql">, shop: string, sleep: (ms: number) => Promise<void> = defaultSleep) {
+  return async function query<T>(operation: string, variables: Record<string, unknown> = {}): Promise<T> {
     for (let attempt = 0; ; attempt += 1) {
       try {
         const response = await admin.graphql(operation, { variables, tries: 3 });
@@ -52,7 +50,15 @@ export function createShopifyGateway(
         throw error;
       }
     }
-  }
+  };
+}
+
+export function createShopifyGateway(
+  admin: Pick<AdminApiContext, "graphql">,
+  shop: string,
+  options: { sleep?: (ms: number) => Promise<void> } = {},
+): AdminGateway {
+  const query = createQuery(admin, shop, options.sleep);
 
   async function variantsOfProduct(productId: string, out: VariantPrice[], cap: number): Promise<void> {
     let after: string | null = null;
@@ -167,6 +173,28 @@ export function createShopifyGateway(
         }
       }
       return result;
+    },
+
+    async setCodeBlock(variantIds: string[], blocked: boolean) {
+      for (let i = 0; i < variantIds.length; i += METAFIELD_PAGE) {
+        const data = await query<{ metafieldsSet: { userErrors: { message: string }[] } | null }>(
+          `#graphql
+          mutation SaleAheadMarkVariants($metafields: [MetafieldsSetInput!]!) {
+            metafieldsSet(metafields: $metafields) { userErrors { message } }
+          }`,
+          {
+            // No namespace: Shopify uses the app's own reserved one, which the checkout Function reads.
+            metafields: variantIds.slice(i, i + METAFIELD_PAGE).map((ownerId) => ({
+              ownerId,
+              key: "no_codes",
+              type: "boolean",
+              value: String(blocked),
+            })),
+          },
+        );
+        const message = data.metafieldsSet ? data.metafieldsSet.userErrors[0]?.message : "Shopify did not confirm the change";
+        if (message) throw new Error(`Couldn't update the discount code setting on products: ${message}`);
+      }
     },
 
     async updateVariantPrices(productId: string, updates: VariantUpdate[]): Promise<UpdateResult> {

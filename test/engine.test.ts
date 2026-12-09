@@ -35,6 +35,7 @@ function setup(overrides: Partial<EngineDeps> = {}) {
       shop: SHOP,
       name: "Black Friday",
       status: "SCHEDULED",
+      blockCodes: false,
       discountType: "PERCENTAGE",
       discountValue: "20",
       rounding: "NONE",
@@ -605,4 +606,55 @@ test("a thrown value without a message never reaches the merchant as [object ...
   addSale();
   await engine.tick();
   assert.equal(mem.sales.get("sale_1")!.lastError, "Unexpected error");
+});
+
+test("a sale that blocks codes marks its variants while it runs and clears them after", async () => {
+  const { time, engine, store, addSale } = setup();
+  addSale({ blockCodes: true });
+  await engine.tick();
+  assert.deepEqual([...store.blocked].sort(), ["gid://shopify/ProductVariant/11", "gid://shopify/ProductVariant/12"]);
+  time.set("2026-11-01T12:00:00Z");
+  await engine.tick();
+  assert.equal(store.blocked.size, 0);
+});
+
+test("a sale that allows codes marks nothing", async () => {
+  const { engine, store, addSale } = setup();
+  addSale();
+  await engine.tick();
+  assert.equal(store.blocked.size, 0);
+});
+
+test("a failed mark is retried, and a failed unmark keeps the sale restoring until it works", async () => {
+  const { mem, time, engine, store, addSale, price } = setup();
+  addSale({ blockCodes: true });
+  store.failMarks(1);
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "ACTIVATING");
+  time.advance(61_000);
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "ACTIVE");
+  assert.equal(store.blocked.size, 2);
+
+  time.set("2026-11-01T12:00:00Z");
+  store.failMarks(1);
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "REVERTING");
+  assert.equal(price("11").price, "100.00", "prices are restored even though unmarking failed");
+  time.advance(61_000);
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "COMPLETED");
+  assert.equal(store.blocked.size, 0);
+});
+
+test("an edited price still has its code block cleared, and a deleted variant doesn't stall the end", async () => {
+  const { mem, time, engine, store, addSale, price } = setup();
+  addSale({ blockCodes: true });
+  await engine.tick();
+  price("11").price = "95.00";
+  store.variants.delete("gid://shopify/ProductVariant/12");
+  time.set("2026-11-01T12:00:00Z");
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "COMPLETED");
+  assert.deepEqual([...store.blocked], ["gid://shopify/ProductVariant/12"], "only the deleted variant is left");
 });

@@ -4,7 +4,7 @@ import { useLoaderData } from "react-router";
 import { login } from "../../shopify.server";
 import { loginErrorMessage } from "./error.server";
 
-export const meta: MetaFunction = () => [{ title: "Open Price Boomerang from Shopify" }];
+export const meta: MetaFunction = () => [{ title: "Open SaleAhead from Shopify" }];
 
 // Shopify still sends installs through /auth/login?shop=..., which login() turns into the OAuth redirect.
 // Without a valid shop there is deliberately no "enter your shop domain" form (App Store requirement 2.3.1):
@@ -22,14 +22,14 @@ export default function Auth() {
     <>
       <script src="https://cdn.shopify.com/shopifycloud/polaris.js" />
       <s-page>
-        <s-section heading="Open Price Boomerang from Shopify">
+        <s-section heading="Open SaleAhead from Shopify">
           <s-stack gap="base">
             {errors.shop && <s-banner tone="warning">{errors.shop}</s-banner>}
             <s-paragraph>
-              Price Boomerang runs inside your Shopify admin. Open it from Apps in your Shopify admin, or install it from
+              SaleAhead runs inside your Shopify admin. Open it from Apps in your Shopify admin, or install it from
               the Shopify App Store.
             </s-paragraph>
-            <s-link href="/">About Price Boomerang</s-link>
+            <s-link href="/">About SaleAhead</s-link>
           </s-stack>
         </s-section>
       </s-page>

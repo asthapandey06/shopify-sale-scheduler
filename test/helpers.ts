@@ -12,8 +12,21 @@ export function createFakeStore(currency = "USD") {
   const failVariants = new Set<string>();
   let failNextUpdates = 0;
   let loseNextResponses = 0;
+  const blocked = new Set<string>();
+  let failNextMarks = 0;
 
   const gateway: AdminGateway = {
+    async setCodeBlock(ids: string[], on: boolean) {
+      if (failNextMarks > 0) {
+        failNextMarks -= 1;
+        throw new Error("Shopify is unavailable (simulated)");
+      }
+      for (const id of ids) {
+        if (!variants.has(id)) throw new Error("Variant not found");
+        if (on) blocked.add(id);
+        else blocked.delete(id);
+      }
+    },
     async getShopCurrency() {
       return currency;
     },
@@ -71,6 +84,11 @@ export function createFakeStore(currency = "USD") {
     collections,
     calls,
     failVariants,
+    /** Variants currently marked "no discount codes". */
+    blocked,
+    failMarks(n: number) {
+      failNextMarks = n;
+    },
     failUpdates(n: number) {
       failNextUpdates = n;
     },

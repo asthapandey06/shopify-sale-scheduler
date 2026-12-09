@@ -93,6 +93,7 @@ export async function createSale(shop: string, input: SaleInput): Promise<string
       targets: JSON.stringify(input.targets),
       startsAt: input.startsAt,
       endsAt: input.endsAt,
+      blockCodes: input.blockCodes,
     },
     select: { id: true },
   });
@@ -169,7 +170,7 @@ export async function audit(shop: string, saleId: string | null, action: string,
 }
 
 /**
- * Pauses Price Boomerang for the shop ("deactivate, resume later"): running sales end now (the scheduler
+ * Pauses SaleAhead for the shop ("deactivate, resume later"): running sales end now (the scheduler
  * restores their prices), scheduled sales are kept but won't start until resumed, and a sale that is
  * starting right now is rolled back by the scheduler. Billing is cancelled by the caller. Idempotent.
  */

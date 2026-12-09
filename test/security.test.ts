@@ -221,7 +221,7 @@ test("config fails fast with every problem listed", () => {
     SUPPORT_EMAIL: "support@example.com",
   });
   assert.equal(config.billing.testMode, false);
-  assert.deepEqual(config.scopes, ["write_products"]);
+  assert.deepEqual(config.scopes, ["write_products", "write_discounts"]);
 });
 
 test("billing test mode is off unless explicitly enabled, even without NODE_ENV", () => {
@@ -248,7 +248,7 @@ test("logger masks secrets inside string values too", () => {
   assert.ok(!masked.note.includes("eyJhbGciOi"));
 });
 
-test("only the write_products scope is allowed", () => {
+test("only the scopes the app uses are allowed", () => {
   const base = {
     SHOPIFY_API_KEY: "k",
     SHOPIFY_API_SECRET: "s",

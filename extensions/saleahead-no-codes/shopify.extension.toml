@@ -1,0 +1,16 @@
+api_version = "2026-10"
+
+[[extensions]]
+name = "SaleAhead: no codes on sale items"
+handle = "saleahead-no-codes"
+type = "function"
+description = "Rejects discount codes while the cart holds an item from a sale that doesn't allow them."
+
+  [[extensions.targeting]]
+  target = "cart.lines.discounts.generate.run"
+  input_query = "src/cart_lines_discounts_generate_run.graphql"
+  export = "cart-lines-discounts-generate-run"
+
+  [extensions.build]
+  command = ""
+  path = "dist/function.wasm"

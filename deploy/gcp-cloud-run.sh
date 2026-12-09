@@ -94,7 +94,7 @@ gcloud run deploy "$SERVICE" \
   --cpu 1 --memory 512Mi \
   --min-instances 0 --max-instances 2 \
   --timeout 300 \
-  --set-env-vars "^|^NODE_ENV=production|SHOPIFY_API_KEY=${SHOPIFY_API_KEY}|SHOPIFY_APP_URL=${APP_URL}|SCOPES=write_products|SUPPORT_EMAIL=${SUPPORT_EMAIL}|APP_OWNER_NAME=${APP_OWNER_NAME}|SCHEDULER_ENABLED=false|LOG_LEVEL=info" \
+  --set-env-vars "^|^NODE_ENV=production|SHOPIFY_API_KEY=${SHOPIFY_API_KEY}|SHOPIFY_APP_URL=${APP_URL}|SCOPES=write_products,write_discounts|SUPPORT_EMAIL=${SUPPORT_EMAIL}|APP_OWNER_NAME=${APP_OWNER_NAME}|SCHEDULER_ENABLED=false|LOG_LEVEL=info" \
   --set-secrets "SHOPIFY_API_SECRET=pricetide-shopify-api-secret:latest,DATABASE_URL=pricetide-database-url:latest,DIRECT_URL=pricetide-direct-url:latest,TOKEN_ENCRYPTION_KEYS=pricetide-token-keys:latest,CRON_SECRET=pricetide-cron-secret:latest"
 
 # Google's front end answers 404 for /healthz on run.app addresses, so check a public page instead.
