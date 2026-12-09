@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { describeDiscount, formatMoney } from "../app/lib/format.ts";
+import { describeDiscount, formatMoney, formatPercent } from "../app/lib/format.ts";
 
 // Regression (QA PT-15): "5000 off" for a sale that has no currency yet.
 test("a fixed discount is formatted with or without a known currency", () => {
@@ -17,4 +17,11 @@ test("formatMoney keeps unreadable amounts as they are and survives an unknown c
 test("an empty amount is not shown as zero", () => {
   assert.equal(formatMoney("", null), "");
   assert.equal(formatMoney("  ", "USD"), "  ");
+});
+
+test("a percent keeps up to 2 decimals and drops trailing zeros", () => {
+  assert.equal(formatPercent(12.5), "12.5");
+  assert.equal(formatPercent(0.15 * 100), "15");
+  assert.equal(formatPercent(12.556), "12.56");
+  assert.equal(formatPercent(7), "7");
 });

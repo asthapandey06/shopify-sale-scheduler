@@ -9,7 +9,7 @@ import { addLocalDays, defaultEndFor, toLocalInput } from "../lib/local-datetime
 import { parseDecimal } from "../lib/money";
 import { logger } from "../lib/logger";
 import { checkSale, previewPrices } from "../lib/shopper-view";
-import type { StackedDiscount } from "../lib/stacking";
+import { groupStacked, type StackedDiscount } from "../lib/stacking";
 import { createDiscountReader } from "../services/discount-reader.server";
 import { ensureCodeBlockDiscount } from "../services/code-block.server";
 import { LIMITS, discountValueError, parseSaleInput, readJsonBody, type TargetType } from "../lib/validation";
@@ -19,7 +19,7 @@ import { toErrorResponse, type ActionFailure } from "../services/http.server";
 import { kickScheduler } from "../services/scheduler.server";
 import { createShopifyGateway, fetchShopCurrency, fetchVariantNames } from "../services/shopify-gateway.server";
 import { createPrismaSaleRepo } from "../services/sale-repo.server";
-import { ROUNDING_LABEL, formatMoney, subscribeNever } from "../components/ui";
+import { ROUNDING_LABEL, formatMoney, formatPercent, subscribeNever } from "../components/ui";
 
 async function requirePlan(request: Request, options: { fresh?: boolean } = {}) {
   const context = await authenticate.admin(request);
@@ -82,7 +82,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     if ((body as { confirmWarnings?: unknown }).confirmWarnings !== true) {
       const { discountType, discountValue, rounding, targetType, targets, startsAt, endsAt } = parsed.value;
       const targetIds = targets.map((t) => t.id);
-      const { shopper, stacking } = await checkSale(
+      const { shopper, stacking, discountsUnchecked } = await checkSale(
         createShopifyGateway(admin, session.shop),
         { reader: createDiscountReader(admin, session.shop), startsAt, endsAt },
         { discountType, discountValue, rounding, targetType, targetIds },
@@ -94,8 +94,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       const review = {
         shopper: shopper && shopper.affected > 0 ? shopper : null,
         stacking: stacking && stacking.discounts.length > 0 ? stacking : null,
+        discountsUnchecked,
       };
-      if (review.shopper || review.stacking) {
+      if (review.shopper || review.stacking || review.discountsUnchecked) {
         return data({ ok: true as const, review, reviewed: reviewKey({ discountType, discountValue, rounding, targetType, targetIds }) });
       }
     }
@@ -157,7 +158,7 @@ function stackedText(discount: StackedDiscount, product: string, currencyCode: s
   const name = automatic ? `Automatic discount “${label}”` : `Code ${label}`;
   const off =
     value.type === "percentage"
-      ? `${Math.round(value.fraction * 100)}% off`
+      ? `${formatPercent(value.fraction * 100)}% off`
       : `${formatMoney(value.amount, currencyCode)} off${value.eachItem ? " each item" : " the order"}`;
   if (example.finalPrice === null) return `${name}: takes ${off}, on top of the sale.`;
   return (
@@ -398,25 +399,37 @@ export default function NewSale() {
           <s-stack gap="base">
             {warning.stacking && (
               <>
-                <s-heading>Other discounts will apply on top of the sale prices</s-heading>
-                <s-unordered-list>
-                  {warning.stacking.discounts.map((discount, index) => (
-                    <s-list-item key={index}>
-                      {stackedText(
-                        discount,
-                        targets.find((t) => t.id === discount.example.productId)?.title ?? "A product",
-                        warning.stacking!.currencyCode,
+                {(() => {
+                  const stacking = warning.stacking!;
+                  const { apply, rejected } = groupStacked(stacking.discounts, !allowCodes);
+                  const productOf = (d: StackedDiscount) => targets.find((t) => t.id === d.example.productId)?.title ?? "A product";
+                  return (
+                    <>
+                      {apply.length > 0 && (
+                        <>
+                          <s-heading>
+                            {allowCodes ? "Other discounts will apply on top of the sale prices" : "Automatic discounts will still apply on top of the sale prices"}
+                          </s-heading>
+                          <s-unordered-list>
+                            {apply.map((discount, index) => (
+                              <s-list-item key={index}>{stackedText(discount, productOf(discount), stacking.currencyCode)}</s-list-item>
+                            ))}
+                          </s-unordered-list>
+                        </>
                       )}
-                    </s-list-item>
-                  ))}
-                  {warning.stacking.more > 0 && <s-list-item>…and {warning.stacking.more} more</s-list-item>}
-                </s-unordered-list>
-                {!allowCodes && (
-                  <s-paragraph>
-                    This sale is set to reject discount codes at checkout. Automatic discounts still apply, and so does any
-                    code Shopify doesn&apos;t let apps reject.
-                  </s-paragraph>
-                )}
+                      {rejected.length > 0 && (
+                        <>
+                          <s-heading>Discount codes will be rejected at checkout</s-heading>
+                          <s-paragraph>
+                            This sale rejects discount codes, so these shouldn&apos;t apply: {rejected.map((d) => d.label).join(", ")}. A
+                            code Shopify doesn&apos;t let apps reject would still work.
+                          </s-paragraph>
+                        </>
+                      )}
+                      {stacking.more > 0 && <s-paragraph>…and {stacking.more} more discounts.</s-paragraph>}
+                    </>
+                  );
+                })()}
                 <s-paragraph>
                   Minimum purchase or customer limits on a discount may narrow who gets it. Buy X get Y, free shipping and
                   app discounts aren&apos;t checked.
@@ -424,6 +437,12 @@ export default function NewSale() {
                   or end the discount in Shopify.
                 </s-paragraph>
               </>
+            )}
+            {warning.discountsUnchecked && (
+              <s-paragraph>
+                We couldn&apos;t check your other discounts this time, so we can&apos;t say whether any would apply on top of this
+                sale. You can still schedule it.
+              </s-paragraph>
             )}
             {warning.shopper && (
               <>

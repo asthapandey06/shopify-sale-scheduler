@@ -37,7 +37,7 @@ export function subscribeNever(): () => void {
   return () => {};
 }
 
-export { describeDiscount, formatMoney } from "../lib/format";
+export { describeDiscount, formatMoney, formatPercent } from "../lib/format";
 
 export const ROUNDING_LABEL: Record<string, string> = {
   NONE: "No rounding",

@@ -93,6 +93,16 @@ export function overlapsSale(discount: Pick<StoreDiscount, "startsAt" | "endsAt"
   return starts < sale.endsAt.getTime() && ends > sale.startsAt.getTime();
 }
 
+/**
+ * Splits the found discounts for the warning. When the sale rejects discount codes, codes are listed apart from
+ * automatic discounts: the codes will be turned away at checkout (unless Shopify doesn't let an app reject them),
+ * while automatic discounts still apply on top.
+ */
+export function groupStacked(discounts: StackedDiscount[], blockCodes: boolean): { apply: StackedDiscount[]; rejected: StackedDiscount[] } {
+  if (!blockCodes) return { apply: discounts, rejected: [] };
+  return { apply: discounts.filter((d) => d.automatic), rejected: discounts.filter((d) => !d.automatic) };
+}
+
 export async function reviewStacking(reader: DiscountReader, variants: VariantPrice[], terms: SaleTerms): Promise<StackingReview> {
   const candidates: Candidate[] = [];
   for (const variant of variants) {

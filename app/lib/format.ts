@@ -13,6 +13,11 @@ export function formatMoney(amount: string, currencyCode: string | null): string
   }
 }
 
+/** A percent with up to 2 decimals and no trailing zeros: 12.5 -> "12.5", 15.000000000000002 -> "15". */
+export function formatPercent(percent: number): string {
+  return Number(percent.toFixed(2)).toString();
+}
+
 export function describeDiscount(discountType: string, discountValue: string, currencyCode: string | null): string {
   return discountType === "PERCENTAGE" ? `${discountValue}% off` : `${formatMoney(discountValue, currencyCode)} off`;
 }
