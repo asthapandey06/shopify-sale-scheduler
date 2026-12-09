@@ -17,7 +17,7 @@ import { createSale, enforceRateLimit } from "../services/sales.server";
 import { checkPlan } from "../services/plan-check.server";
 import { toErrorResponse, type ActionFailure } from "../services/http.server";
 import { kickScheduler } from "../services/scheduler.server";
-import { createShopifyGateway, fetchVariantNames } from "../services/shopify-gateway.server";
+import { createShopifyGateway, fetchShopCurrency, fetchVariantNames } from "../services/shopify-gateway.server";
 import { createPrismaSaleRepo } from "../services/sale-repo.server";
 import { ROUNDING_LABEL, formatMoney, subscribeNever } from "../components/ui";
 
@@ -28,13 +28,9 @@ async function requirePlan(request: Request, options: { fresh?: boolean } = {}) 
 }
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { admin } = await requirePlan(request);
-  const response = await admin.graphql(
-    `#graphql
-    query SaleSchedulerNewSaleShop { shop { currencyCode } }`,
-  );
-  const json = (await response.json()) as unknown as { data?: { shop?: { currencyCode?: string } } };
-  return { currencyCode: json.data?.shop?.currencyCode ?? "USD" };
+  const { admin, session } = await requirePlan(request);
+  // null when the lookup fails: the page says so, instead of showing prices in a currency it guessed.
+  return { currencyCode: await fetchShopCurrency(admin, session.shop) };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -43,6 +39,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     enforceRateLimit(session.shop);
 
     const body = await readJsonBody(request);
+    // Decides how many decimals a fixed amount may have; null (lookup failed) means the usual 2.
+    const currencyCode = await fetchShopCurrency(admin, session.shop);
 
     // "Preview prices": read-only, and available before the sale has a name or times.
     if ((body as { intent?: unknown }).intent === "preview") {
@@ -50,6 +48,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       const draft = parseSaleInput(
         { ...(body as object), name: "Preview", startsAt: new Date(now).toISOString(), endsAt: new Date(now + 86_400_000).toISOString() },
         new Date(now),
+        { currencyCode },
       );
       if (!draft.ok) {
         return data<ActionFailure>({ ok: false, message: Object.values(draft.errors)[0], errors: draft.errors }, { status: 422 });
@@ -73,7 +72,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       });
     }
 
-    const parsed = parseSaleInput(body, new Date());
+    const parsed = parseSaleInput(body, new Date(), { currencyCode });
     if (!parsed.ok) {
       return data<ActionFailure>({ ok: false, message: "Please fix the highlighted fields.", errors: parsed.errors }, { status: 422 });
     }
@@ -243,10 +242,10 @@ export default function NewSale() {
   }, [startsAtInput, startNow]);
 
   const trimmedValue = discountValue.trim();
-  const valueError = trimmedValue === "" ? null : discountValueError(discountType, trimmedValue);
+  const valueError = trimmedValue === "" ? null : discountValueError(discountType, trimmedValue, currencyCode);
 
   const example = useMemo(() => {
-    if (trimmedValue === "" || discountValueError(discountType, trimmedValue)) return null;
+    if (currencyCode === null || trimmedValue === "" || discountValueError(discountType, trimmedValue, currencyCode)) return null;
     const result = computeSalePrice({
       price: "100.00",
       compareAtPrice: null,
@@ -352,6 +351,8 @@ export default function NewSale() {
         rounding,
         targetType,
         targets: targets.map(({ id, title }) => ({ id, title })),
+        startNow,
+        // Ignored by the server when startNow is set: it uses its own clock.
         startsAt: startNow ? new Date().toISOString() : localInputToIso(startsAt),
         endsAt: localInputToIso(endsAt),
         allowCodes,
@@ -484,8 +485,14 @@ export default function NewSale() {
             <s-option value="FIXED_AMOUNT">Fixed amount off</s-option>
           </s-select>
 
+          {currencyCode === null && (
+            <s-banner tone="warning" heading="Couldn't load your store's currency">
+              <s-paragraph>Prices are shown without a currency, and example prices are hidden. Reload the page to try again.</s-paragraph>
+            </s-banner>
+          )}
+
           <s-text-field
-            label={discountType === "PERCENTAGE" ? "Percent off" : `Amount off (${currencyCode})`}
+            label={discountType === "PERCENTAGE" ? "Percent off" : currencyCode ? `Amount off (${currencyCode})` : "Amount off"}
             value={discountValue}
             error={valueError ?? errorFor("discountValue")}
             data-has-error={valueError ?? errorFor("discountValue") ? "true" : undefined}
@@ -555,7 +562,7 @@ export default function NewSale() {
           {tooCheap.length > 0 && (
             <s-banner tone="warning" heading="Discount is larger than some prices">
               <s-paragraph>
-                {discountValue.trim()} {currencyCode} off is at least the price of{" "}
+                {discountValue.trim()}{currencyCode ? ` ${currencyCode}` : ""} off is at least the price of{" "}
                 {tooCheap
                   .slice(0, 3)
                   .map((t) => t.title)
