@@ -55,6 +55,8 @@ export interface TickResult {
 const DEFAULT_LEASE_MS = 5 * 60 * 1000;
 const DEFAULT_MAX_ACTIVATION_ATTEMPTS = 5;
 const DEFAULT_BATCH = 100;
+const CODE_BLOCK_START_MESSAGE =
+  "Couldn't turn on discount code blocking, so the sale did not start and no prices were changed. Try again, or allow discount codes for this sale.";
 
 export function backoffMs(attempt: number, capMs: number): number {
   return Math.min(capMs, 60_000 * 2 ** Math.max(0, attempt - 1));
@@ -272,16 +274,49 @@ export function createSaleEngine(deps: EngineDeps) {
       return;
     }
 
+    // Set as the activation proceeds, so the failure handler knows whether any price could have changed.
+    let freshSnapshot = false;
+    let pricesMayBeWritten = false;
     try {
       if (!(await repo.isBillingActive(sale.shop))) {
-        throw new Error("The shop has no active subscription. Choose a plan to run sales.");
+        throw new PermanentError("The shop has no active subscription. Choose a plan to run sales.", "NO_ACTIVE_SUBSCRIPTION", true);
       }
       const gateway = await deps.gateway(sale.shop);
+      if (sale.blockCodes) {
+        // The merchant may have deleted or switched off the discount since the sale was created. Checked before the
+        // snapshot, so a failure leaves nothing to undo.
+        try {
+          await gateway.ensureCodeBlockActive();
+        } catch (error) {
+          if (error instanceof LeaseLostError) throw error;
+          // Shopify's own text stays in the log; the merchant gets a fixed message.
+          logger.warn("Code blocking discount could not be made active", { shop: sale.shop, saleId: sale.id, error: errorMessage(error) });
+          throw new PermanentError(CODE_BLOCK_START_MESSAGE, "CODE_BLOCK_DISCOUNT_UNAVAILABLE");
+        }
+      }
       // A snapshot taken just now already read live prices; only a resumed activation re-checks them.
-      const freshSnapshot = (await repo.countItems(sale.id)) === 0;
+      freshSnapshot = (await repo.countItems(sale.id)) === 0;
       if (freshSnapshot) await snapshot(sale, gateway);
       const unwritten = await repo.listItems(sale.id, [ITEM_STATUS.PENDING]);
       const pending = freshSnapshot ? unwritten : await unwrittenAtOriginalPrice(gateway, unwritten);
+
+      // Code blocking goes first: if it can't be set up, the sale fails with every price unchanged, instead of
+      // running for a while with codes allowed. Already applied items (a resumed activation) are marked again.
+      let marked: string[] = [];
+      if (sale.blockCodes) {
+        const applied = await repo.listItems(sale.id, [ITEM_STATUS.APPLIED]);
+        marked = [...applied, ...pending].map((i) => i.variantId);
+        await renew(sale.shop);
+        try {
+          await gateway.setCodeBlock(marked, true);
+        } catch (error) {
+          if (error instanceof LeaseLostError) throw error;
+          logger.warn("Code blocking marker could not be written", { shop: sale.shop, saleId: sale.id, error: errorMessage(error) });
+          throw new PermanentError(CODE_BLOCK_START_MESSAGE, "CODE_BLOCK_MARK_FAILED");
+        }
+      }
+
+      pricesMayBeWritten = true;
       const { failed } = await writePrices(
         sale.shop,
         gateway,
@@ -291,11 +326,18 @@ export function createSaleEngine(deps: EngineDeps) {
         ITEM_STATUS.FAILED,
       );
 
-      if (sale.blockCodes) {
-        // All applied items, not just this pass's, so a resumed activation marks everything.
-        const applied = await repo.listItems(sale.id, [ITEM_STATUS.APPLIED]);
-        await renew(sale.shop);
-        await gateway.setCodeBlock(applied.map((i) => i.variantId), true);
+      if (sale.blockCodes && failed > 0) {
+        // Variants that did not get the sale price shouldn't block codes. Best effort: the end of the sale clears
+        // every mark anyway, so a failure here doesn't stop the sale from starting.
+        const nowApplied = new Set((await repo.listItems(sale.id, [ITEM_STATUS.APPLIED])).map((i) => i.variantId));
+        const stale = marked.filter((id) => !nowApplied.has(id));
+        try {
+          await renew(sale.shop);
+          if (stale.length > 0) await gateway.setCodeBlock(stale, false);
+        } catch (error) {
+          if (error instanceof LeaseLostError) throw error;
+          logger.warn("Could not clear code blocking on variants that were not discounted", { shop: sale.shop, saleId: sale.id, error: errorMessage(error) });
+        }
       }
 
       // Paused while prices were being written: don't leave a sale running on a paused shop.
@@ -321,6 +363,38 @@ export function createSaleEngine(deps: EngineDeps) {
       const attempts = sale.attempts + 1;
       const message = errorMessage(error);
       const permanent = error instanceof PermanentError;
+      const reason = error instanceof PermanentError ? error.reason : undefined;
+      // A problem with the merchant's own state (no subscription) is reported, not a system error.
+      const logFailure = (text: string) =>
+        (error instanceof PermanentError && error.callerState ? logger.warn : logger.error)(text, {
+          shop: sale.shop,
+          saleId: sale.id,
+          error: message,
+          reason,
+          attempts,
+        });
+
+      if ((permanent || attempts >= maxActivationAttempts) && freshSnapshot && !pricesMayBeWritten) {
+        // The snapshot was saved but no price was written: end the sale cleanly as failed instead of rolling back.
+        const waiting = await repo.listItems(sale.id, [ITEM_STATUS.PENDING]);
+        if (sale.blockCodes && waiting.length > 0) {
+          // Some marks may have been set before the failure; clear them (best effort).
+          try {
+            await renew(sale.shop);
+            await (await deps.gateway(sale.shop)).setCodeBlock(waiting.map((i) => i.variantId), false);
+          } catch (cleanupError) {
+            if (cleanupError instanceof LeaseLostError) throw cleanupError;
+            logger.warn("Could not clear code blocking after a failed start", { shop: sale.shop, saleId: sale.id, error: errorMessage(cleanupError) });
+          }
+        }
+        await repo.setItemStatuses(waiting.map((i) => ({ id: i.id, status: ITEM_STATUS.SKIPPED, message: "The sale did not start" })));
+        const failedClean = await transition(sale, SALE_STATUS.ACTIVATING, { status: SALE_STATUS.FAILED, attempts, nextAttemptAt: null, lastError: message });
+        if (failedClean) {
+          await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.activation_failed", detail: { message, attempts, reason } });
+          logFailure("Sale activation failed before any price was written");
+        }
+        return;
+      }
 
       if (permanent || attempts >= maxActivationAttempts) {
         // PENDING items count too: a write may have reached Shopify while its response (and our bookkeeping)
@@ -340,8 +414,8 @@ export function createSaleEngine(deps: EngineDeps) {
           stopped = await transition(sale, SALE_STATUS.ACTIVATING, { status: SALE_STATUS.FAILED, attempts, nextAttemptAt: null, lastError: message });
         }
         if (stopped) {
-          await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.activation_failed", detail: { message, attempts } });
-          logger.error("Sale activation failed", { shop: sale.shop, saleId: sale.id, error: message, attempts });
+          await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.activation_failed", detail: { message, attempts, reason } });
+          logFailure("Sale activation failed");
         }
       } else {
         await transition(sale, SALE_STATUS.ACTIVATING, {

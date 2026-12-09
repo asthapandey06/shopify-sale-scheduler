@@ -239,6 +239,20 @@ test("no active subscription: sale does not start", async () => {
   assert.equal(price("11").price, "100.00");
 });
 
+test("no active subscription: the sale fails on the first try with a clear message and no retries", async () => {
+  const { mem, engine, store, addSale } = setup();
+  mem.setBilling(SHOP, false);
+  addSale();
+  await engine.tick();
+  const sale = mem.sales.get("sale_1")!;
+  assert.equal(sale.status, "FAILED");
+  assert.match(sale.lastError ?? "", /subscription/);
+  assert.equal(mem.auditLog.find((a) => a.action === "sale.activation_failed")?.detail?.reason, "NO_ACTIVE_SUBSCRIPTION");
+  assert.equal(sale.nextAttemptAt, null);
+  assert.equal(mem.items.size, 0);
+  assert.equal(store.calls.updates, 0);
+});
+
 test("ending still works after the subscription lapses", async () => {
   const { mem, time, engine, addSale, price } = setup();
   addSale();
@@ -625,15 +639,56 @@ test("a sale that allows codes marks nothing", async () => {
   assert.equal(store.blocked.size, 0);
 });
 
-test("a failed mark is retried, and a failed unmark keeps the sale restoring until it works", async () => {
-  const { mem, time, engine, store, addSale, price } = setup();
+test("variants are marked before any price is written", async () => {
+  const { engine, store, addSale } = setup();
+  addSale({ blockCodes: true });
+  await engine.tick();
+  assert.equal(store.events[0], "mark");
+  assert.ok(store.events.indexOf("mark") < store.events.indexOf("price"));
+});
+
+test("if marking fails the sale fails at once and no price is touched", async () => {
+  const { mem, engine, store, addSale, price } = setup();
   addSale({ blockCodes: true });
   store.failMarks(1);
+  await engine.tick();
+  const sale = mem.sales.get("sale_1")!;
+  assert.equal(sale.status, "FAILED");
+  assert.match(sale.lastError ?? "", /discount code/i);
+  assert.doesNotMatch(sale.lastError ?? "", /simulated|Shopify is unavailable/, "raw Shopify text is not shown to the merchant");
+  assert.equal(mem.auditLog.find((a) => a.action === "sale.activation_failed")?.detail?.reason, "CODE_BLOCK_MARK_FAILED");
+  assert.deepEqual([price("11").price, price("12").price], ["100.00", "50.00"]);
+  assert.equal(store.events.includes("price"), false);
+  assert.equal(store.blocked.size, 0);
+  assert.equal([...mem.items.values()].filter((i) => i.status === "PENDING").length, 0, "no item is left waiting");
+});
+
+test("a variant whose price write is rejected is not left marked", async () => {
+  const { mem, engine, store, addSale } = setup();
+  store.failVariants.add("gid://shopify/ProductVariant/12");
+  addSale({ blockCodes: true });
+  await engine.tick();
+  assert.equal(mem.sales.get("sale_1")!.status, "ACTIVE");
+  assert.deepEqual([...store.blocked], ["gid://shopify/ProductVariant/11"]);
+});
+
+test("a resumed activation marks again before it writes the remaining prices", async () => {
+  const { mem, time, engine, store, addSale } = setup();
+  addSale({ blockCodes: true });
+  store.failUpdates(1);
   await engine.tick();
   assert.equal(mem.sales.get("sale_1")!.status, "ACTIVATING");
   time.advance(61_000);
   await engine.tick();
   assert.equal(mem.sales.get("sale_1")!.status, "ACTIVE");
+  assert.equal(store.blocked.size, 2);
+  assert.equal(store.events.filter((e) => e === "mark").length, 2);
+});
+
+test("a failed unmark keeps the sale restoring until it works", async () => {
+  const { mem, time, engine, store, addSale, price } = setup();
+  addSale({ blockCodes: true });
+  await engine.tick();
   assert.equal(store.blocked.size, 2);
 
   time.set("2026-11-01T12:00:00Z");
@@ -645,6 +700,37 @@ test("a failed mark is retried, and a failed unmark keeps the sale restoring unt
   await engine.tick();
   assert.equal(mem.sales.get("sale_1")!.status, "COMPLETED");
   assert.equal(store.blocked.size, 0);
+});
+
+test("a sale that blocks codes fails at once, with nothing changed, if code blocking can't be made active", async () => {
+  const { mem, engine, store, addSale, price } = setup();
+  addSale({ blockCodes: true });
+  store.failEnsure("The discount function is not installed");
+  await engine.tick();
+  const sale = mem.sales.get("sale_1")!;
+  assert.equal(sale.status, "FAILED");
+  assert.match(sale.lastError ?? "", /discount code/i);
+  assert.doesNotMatch(sale.lastError ?? "", /not installed/, "raw Shopify text is not shown to the merchant");
+  assert.equal(mem.auditLog.find((a) => a.action === "sale.activation_failed")?.detail?.reason, "CODE_BLOCK_DISCOUNT_UNAVAILABLE");
+  assert.equal(mem.items.size, 0);
+  assert.deepEqual([price("11").price, price("12").price], ["100.00", "50.00"]);
+  assert.equal(store.events.length, 0);
+});
+
+test("code blocking is checked when the sale starts, and only for sales that block codes", async () => {
+  const { time, engine, store, addSale } = setup();
+  addSale({ id: "sale_a", blockCodes: true });
+  await engine.tick();
+  assert.equal(store.ensureCalls(), 1);
+  const second = setup();
+  second.addSale();
+  await second.engine.tick();
+  assert.equal(second.store.ensureCalls(), 0);
+  // Ending a sale never needs it, even when it can't be made active.
+  store.failEnsure("broken");
+  time.set("2026-11-01T12:00:00Z");
+  await engine.tick();
+  assert.equal(store.ensureCalls(), 1);
 });
 
 test("an edited price still has its code block cleared, and a deleted variant doesn't stall the end", async () => {

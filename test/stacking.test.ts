@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkSale } from "../app/lib/shopper-view.ts";
-import { reviewStacking, type DiscountItems, type DiscountReader, type StoreDiscount } from "../app/lib/stacking.ts";
+import { groupStacked, reviewStacking, type DiscountItems, type DiscountReader, type StoreDiscount } from "../app/lib/stacking.ts";
 import { createDiscountReader } from "../app/services/discount-reader.server.ts";
 import { createFakeStore } from "./helpers.ts";
 
@@ -121,6 +121,7 @@ test("when discounts can't be read, the price check still works", async () => {
     { ...sale, targetType: "PRODUCTS", targetIds: ["gid://shopify/Product/1"] },
   );
   assert.equal(result.stacking, null);
+  assert.equal(result.discountsUnchecked, true, "the merchant is told the check didn't run");
   assert.equal(result.shopper?.affected, 1);
   assert.equal(store.calls.updates, 0);
 });
@@ -185,4 +186,38 @@ test("the Shopify reader keeps amount-off discounts and reads what they apply to
     },
   ]);
   assert.deepEqual(await shopify.discountItems("d1"), { type: "collections", collectionIds: ["c1"], complete: true });
+});
+
+test("a discount check that finishes, or was not asked for, is not reported as unchecked", async () => {
+  const store = createFakeStore();
+  store.addProduct("gid://shopify/Product/1", [{ id: "gid://shopify/ProductVariant/11", price: "80.00" }]);
+  const request = { ...sale, targetType: "PRODUCTS", targetIds: ["gid://shopify/Product/1"] } as const;
+  const ok = await checkSale(store.gateway, { reader: reader([]), startsAt: sale.startsAt, endsAt: sale.endsAt }, request);
+  assert.equal(ok.discountsUnchecked, false);
+  const notAsked = await checkSale(store.gateway, null, request);
+  assert.equal(notAsked.discountsUnchecked, false);
+});
+
+test("a timed-out discount check is reported as unchecked", async () => {
+  const store = createFakeStore();
+  store.addProduct("gid://shopify/Product/1", [{ id: "gid://shopify/ProductVariant/11", price: "80.00" }]);
+  const slow: DiscountReader = { ...reader([]), listDiscounts: () => new Promise(() => {}) };
+  const result = await checkSale(
+    store.gateway,
+    { reader: slow, startsAt: sale.startsAt, endsAt: sale.endsAt },
+    { ...sale, targetType: "PRODUCTS", targetIds: ["gid://shopify/Product/1"] },
+    { timeoutMs: 20 },
+  );
+  assert.equal(result.stacking, null);
+  assert.equal(result.discountsUnchecked, true);
+});
+
+test("with codes blocked, codes are listed apart from automatic discounts", async () => {
+  const found = (await reviewStacking(reader([discount("CODE10"), discount("Auto", { automatic: true })]), variants, sale)).discounts;
+  const blocked = groupStacked(found, true);
+  assert.deepEqual(blocked.apply.map((d) => d.label), ["Auto"]);
+  assert.deepEqual(blocked.rejected.map((d) => d.label), ["CODE10"]);
+  const allowed = groupStacked(found, false);
+  assert.equal(allowed.apply.length, 2);
+  assert.equal(allowed.rejected.length, 0);
 });

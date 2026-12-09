@@ -1,4 +1,5 @@
 import { DISCOUNT_TYPES, ROUNDING_MODES, type DiscountType, type Rounding } from "./pricing.ts";
+import { currencyDecimals } from "./money.ts";
 
 /**
  * Strict allow-list validation for everything the browser sends us.
@@ -78,13 +79,29 @@ function parseDate(value: unknown): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+/** Drops leading zeros ("007" becomes "7", "00.5" becomes "0.5"). Only for text that already passed the check. */
+export function normalizeDiscountValue(rawValue: string): string {
+  return rawValue.replace(/^0+(?=\d)/, "");
+}
+
 /**
  * The message for an invalid discount value, or null when it is fine. `type` null (not chosen yet) only checks the
- * number's shape. Shared by the server and the create form, so the form can't preview a value the server rejects.
+ * number's shape. `currencyCode` sets how many decimals a fixed amount may have (JPY 0, KWD 3, default 2); a percent
+ * always allows 2. Shared by the server and the create form, so the form can't preview a value the server rejects.
  */
-export function discountValueError(type: DiscountType | null, rawValue: string): string | null {
-  if (!/^\d{1,9}(\.\d{1,2})?$/.test(rawValue)) {
-    return rawValue.startsWith("-") ? "Enter a number above 0" : "Enter a number with up to 2 decimals";
+export function discountValueError(type: DiscountType | null, rawValue: string, currencyCode?: string | null): string | null {
+  const decimals = type === "FIXED_AMOUNT" ? currencyDecimals(currencyCode) : 2;
+  if (rawValue === "") return "Enter a number";
+  if (rawValue.startsWith("-")) return "Enter a number above 0";
+  if (rawValue.includes("%")) return "Enter the number only, without %";
+  if (rawValue.includes(",")) return "Use a dot for decimals, like 12.5";
+  if (/\s/.test(rawValue)) return "Remove the spaces from the number";
+  if (rawValue.startsWith(".")) return "Start with a digit, like 0.5";
+  if (/[a-z]/i.test(rawValue)) return "Enter a plain number, without letters";
+  const match = /^\d{1,9}(?:\.(\d+))?$/.exec(rawValue);
+  if (!match) return "Enter a number like 12 or 12.5";
+  if ((match[1]?.length ?? 0) > decimals) {
+    return decimals === 0 ? "Enter a whole number" : `Enter a number with up to ${decimals} decimal${decimals === 1 ? "" : "s"}`;
   }
   const n = Number(rawValue);
   if (type === "PERCENTAGE" && (n <= 0 || n > LIMITS.maxPercent)) {
@@ -95,7 +112,11 @@ export function discountValueError(type: DiscountType | null, rawValue: string):
   return null;
 }
 
-export function parseSaleInput(raw: unknown, now: Date): ValidationResult<SaleInput> {
+/**
+ * Validates a new sale. `startNow` in the body means "start immediately": the server's own clock is used, never the
+ * browser's. `options.currencyCode` is the shop's currency (decimals allowed for a fixed amount).
+ */
+export function parseSaleInput(raw: unknown, now: Date, options: { currencyCode?: string | null } = {}): ValidationResult<SaleInput> {
   const errors: Record<string, string> = {};
   const body = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
 
@@ -110,9 +131,9 @@ export function parseSaleInput(raw: unknown, now: Date): ValidationResult<SaleIn
 
   const rawValue = typeof body.discountValue === "string" ? body.discountValue.trim() : String(body.discountValue ?? "");
   let discountValue = "";
-  const valueError = discountValueError(isOneOf(DISCOUNT_TYPES, discountType) ? discountType : null, rawValue);
+  const valueError = discountValueError(isOneOf(DISCOUNT_TYPES, discountType) ? discountType : null, rawValue, options.currencyCode);
   if (valueError) errors.discountValue = valueError;
-  else discountValue = rawValue;
+  else discountValue = normalizeDiscountValue(rawValue);
 
   const targetType = body.targetType;
   const targets: SaleTarget[] = [];
@@ -139,7 +160,8 @@ export function parseSaleInput(raw: unknown, now: Date): ValidationResult<SaleIn
     }
   }
 
-  const startsAt = parseDate(body.startsAt);
+  const startNow = body.startNow === true;
+  const startsAt = startNow ? now : parseDate(body.startsAt);
   const endsAt = parseDate(body.endsAt);
   if (!startsAt) errors.startsAt = "Enter a valid start date and time";
   if (!endsAt) errors.endsAt = "Enter a valid end date and time";

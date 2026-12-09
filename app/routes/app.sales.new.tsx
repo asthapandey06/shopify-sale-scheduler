@@ -9,7 +9,7 @@ import { addLocalDays, defaultEndFor, toLocalInput } from "../lib/local-datetime
 import { parseDecimal } from "../lib/money";
 import { logger } from "../lib/logger";
 import { checkSale, previewPrices } from "../lib/shopper-view";
-import type { StackedDiscount } from "../lib/stacking";
+import { groupStacked, type StackedDiscount } from "../lib/stacking";
 import { createDiscountReader } from "../services/discount-reader.server";
 import { ensureCodeBlockDiscount } from "../services/code-block.server";
 import { LIMITS, discountValueError, parseSaleInput, readJsonBody, type TargetType } from "../lib/validation";
@@ -17,9 +17,10 @@ import { createSale, enforceRateLimit } from "../services/sales.server";
 import { checkPlan } from "../services/plan-check.server";
 import { toErrorResponse, type ActionFailure } from "../services/http.server";
 import { kickScheduler } from "../services/scheduler.server";
-import { createShopifyGateway, fetchVariantNames } from "../services/shopify-gateway.server";
+import { config } from "../config.server";
+import { createShopifyGateway, fetchShopCurrency, fetchVariantNames } from "../services/shopify-gateway.server";
 import { createPrismaSaleRepo } from "../services/sale-repo.server";
-import { ROUNDING_LABEL, formatMoney, subscribeNever } from "../components/ui";
+import { ROUNDING_LABEL, formatMoney, formatPercent, subscribeNever } from "../components/ui";
 
 async function requirePlan(request: Request, options: { fresh?: boolean } = {}) {
   const context = await authenticate.admin(request);
@@ -28,13 +29,10 @@ async function requirePlan(request: Request, options: { fresh?: boolean } = {}) 
 }
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { admin } = await requirePlan(request);
-  const response = await admin.graphql(
-    `#graphql
-    query SaleSchedulerNewSaleShop { shop { currencyCode } }`,
-  );
-  const json = (await response.json()) as unknown as { data?: { shop?: { currencyCode?: string } } };
-  return { currencyCode: json.data?.shop?.currencyCode ?? "USD" };
+  const { admin, session } = await requirePlan(request);
+  // null when the lookup fails: the page says so, instead of showing prices in a currency it guessed.
+  // `checkedEveryMinute`: with the background timer off, a worker checks about once a minute, so a start isn't instant.
+  return { currencyCode: await fetchShopCurrency(admin, session.shop), checkedEveryMinute: !config.schedulerEnabled };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -43,6 +41,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     enforceRateLimit(session.shop);
 
     const body = await readJsonBody(request);
+    // Decides how many decimals a fixed amount may have; null (lookup failed) means the usual 2.
+    const currencyCode = await fetchShopCurrency(admin, session.shop);
 
     // "Preview prices": read-only, and available before the sale has a name or times.
     if ((body as { intent?: unknown }).intent === "preview") {
@@ -50,6 +50,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       const draft = parseSaleInput(
         { ...(body as object), name: "Preview", startsAt: new Date(now).toISOString(), endsAt: new Date(now + 86_400_000).toISOString() },
         new Date(now),
+        { currencyCode },
       );
       if (!draft.ok) {
         return data<ActionFailure>({ ok: false, message: Object.values(draft.errors)[0], errors: draft.errors }, { status: 422 });
@@ -73,7 +74,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       });
     }
 
-    const parsed = parseSaleInput(body, new Date());
+    const parsed = parseSaleInput(body, new Date(), { currencyCode });
     if (!parsed.ok) {
       return data<ActionFailure>({ ok: false, message: "Please fix the highlighted fields.", errors: parsed.errors }, { status: 422 });
     }
@@ -83,7 +84,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     if ((body as { confirmWarnings?: unknown }).confirmWarnings !== true) {
       const { discountType, discountValue, rounding, targetType, targets, startsAt, endsAt } = parsed.value;
       const targetIds = targets.map((t) => t.id);
-      const { shopper, stacking } = await checkSale(
+      const { shopper, stacking, discountsUnchecked } = await checkSale(
         createShopifyGateway(admin, session.shop),
         { reader: createDiscountReader(admin, session.shop), startsAt, endsAt },
         { discountType, discountValue, rounding, targetType, targetIds },
@@ -95,8 +96,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       const review = {
         shopper: shopper && shopper.affected > 0 ? shopper : null,
         stacking: stacking && stacking.discounts.length > 0 ? stacking : null,
+        discountsUnchecked,
       };
-      if (review.shopper || review.stacking) {
+      if (review.shopper || review.stacking || review.discountsUnchecked) {
         return data({ ok: true as const, review, reviewed: reviewKey({ discountType, discountValue, rounding, targetType, targetIds }) });
       }
     }
@@ -158,7 +160,7 @@ function stackedText(discount: StackedDiscount, product: string, currencyCode: s
   const name = automatic ? `Automatic discount “${label}”` : `Code ${label}`;
   const off =
     value.type === "percentage"
-      ? `${Math.round(value.fraction * 100)}% off`
+      ? `${formatPercent(value.fraction * 100)}% off`
       : `${formatMoney(value.amount, currencyCode)} off${value.eachItem ? " each item" : " the order"}`;
   if (example.finalPrice === null) return `${name}: takes ${off}, on top of the sale.`;
   return (
@@ -204,7 +206,7 @@ const inputStyle = {
 const inputErrorStyle = { ...inputStyle, border: "1px solid var(--s-color-border-critical, #e51c00)" };
 
 export default function NewSale() {
-  const { currencyCode } = useLoaderData<typeof loader>();
+  const { currencyCode, checkedEveryMinute } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const errors: Record<string, string> = (actionData && "errors" in actionData && actionData.errors) || {};
   const submit = useSubmit();
@@ -243,10 +245,10 @@ export default function NewSale() {
   }, [startsAtInput, startNow]);
 
   const trimmedValue = discountValue.trim();
-  const valueError = trimmedValue === "" ? null : discountValueError(discountType, trimmedValue);
+  const valueError = trimmedValue === "" ? null : discountValueError(discountType, trimmedValue, currencyCode);
 
   const example = useMemo(() => {
-    if (trimmedValue === "" || discountValueError(discountType, trimmedValue)) return null;
+    if (currencyCode === null || trimmedValue === "" || discountValueError(discountType, trimmedValue, currencyCode)) return null;
     const result = computeSalePrice({
       price: "100.00",
       compareAtPrice: null,
@@ -352,6 +354,8 @@ export default function NewSale() {
         rounding,
         targetType,
         targets: targets.map(({ id, title }) => ({ id, title })),
+        startNow,
+        // Ignored by the server when startNow is set: it uses its own clock.
         startsAt: startNow ? new Date().toISOString() : localInputToIso(startsAt),
         endsAt: localInputToIso(endsAt),
         allowCodes,
@@ -397,25 +401,37 @@ export default function NewSale() {
           <s-stack gap="base">
             {warning.stacking && (
               <>
-                <s-heading>Other discounts will apply on top of the sale prices</s-heading>
-                <s-unordered-list>
-                  {warning.stacking.discounts.map((discount, index) => (
-                    <s-list-item key={index}>
-                      {stackedText(
-                        discount,
-                        targets.find((t) => t.id === discount.example.productId)?.title ?? "A product",
-                        warning.stacking!.currencyCode,
+                {(() => {
+                  const stacking = warning.stacking!;
+                  const { apply, rejected } = groupStacked(stacking.discounts, !allowCodes);
+                  const productOf = (d: StackedDiscount) => targets.find((t) => t.id === d.example.productId)?.title ?? "A product";
+                  return (
+                    <>
+                      {apply.length > 0 && (
+                        <>
+                          <s-heading>
+                            {allowCodes ? "Other discounts will apply on top of the sale prices" : "Automatic discounts will still apply on top of the sale prices"}
+                          </s-heading>
+                          <s-unordered-list>
+                            {apply.map((discount, index) => (
+                              <s-list-item key={index}>{stackedText(discount, productOf(discount), stacking.currencyCode)}</s-list-item>
+                            ))}
+                          </s-unordered-list>
+                        </>
                       )}
-                    </s-list-item>
-                  ))}
-                  {warning.stacking.more > 0 && <s-list-item>…and {warning.stacking.more} more</s-list-item>}
-                </s-unordered-list>
-                {!allowCodes && (
-                  <s-paragraph>
-                    This sale is set to reject discount codes at checkout. Automatic discounts still apply, and so does any
-                    code Shopify doesn&apos;t let apps reject.
-                  </s-paragraph>
-                )}
+                      {rejected.length > 0 && (
+                        <>
+                          <s-heading>Discount codes will be rejected at checkout</s-heading>
+                          <s-paragraph>
+                            This sale rejects discount codes, so these shouldn&apos;t apply: {rejected.map((d) => d.label).join(", ")}. A
+                            code Shopify doesn&apos;t let apps reject would still work.
+                          </s-paragraph>
+                        </>
+                      )}
+                      {stacking.more > 0 && <s-paragraph>…and {stacking.more} more discounts.</s-paragraph>}
+                    </>
+                  );
+                })()}
                 <s-paragraph>
                   Minimum purchase or customer limits on a discount may narrow who gets it. Buy X get Y, free shipping and
                   app discounts aren&apos;t checked.
@@ -423,6 +439,12 @@ export default function NewSale() {
                   or end the discount in Shopify.
                 </s-paragraph>
               </>
+            )}
+            {warning.discountsUnchecked && (
+              <s-paragraph>
+                We couldn&apos;t check your other discounts this time, so we can&apos;t say whether any would apply on top of this
+                sale. You can still schedule it.
+              </s-paragraph>
             )}
             {warning.shopper && (
               <>
@@ -484,8 +506,14 @@ export default function NewSale() {
             <s-option value="FIXED_AMOUNT">Fixed amount off</s-option>
           </s-select>
 
+          {currencyCode === null && (
+            <s-banner tone="warning" heading="Couldn't load your store's currency">
+              <s-paragraph>Prices are shown without a currency, and example prices are hidden. Reload the page to try again.</s-paragraph>
+            </s-banner>
+          )}
+
           <s-text-field
-            label={discountType === "PERCENTAGE" ? "Percent off" : `Amount off (${currencyCode})`}
+            label={discountType === "PERCENTAGE" ? "Percent off" : currencyCode ? `Amount off (${currencyCode})` : "Amount off"}
             value={discountValue}
             error={valueError ?? errorFor("discountValue")}
             data-has-error={valueError ?? errorFor("discountValue") ? "true" : undefined}
@@ -555,7 +583,7 @@ export default function NewSale() {
           {tooCheap.length > 0 && (
             <s-banner tone="warning" heading="Discount is larger than some prices">
               <s-paragraph>
-                {discountValue.trim()} {currencyCode} off is at least the price of{" "}
+                {discountValue.trim()}{currencyCode ? ` ${currencyCode}` : ""} off is at least the price of{" "}
                 {tooCheap
                   .slice(0, 3)
                   .map((t) => t.title)
@@ -642,6 +670,10 @@ export default function NewSale() {
               setStartNow(e.currentTarget.checked);
             }}
           ></s-checkbox>
+
+          {checkedEveryMinute && (
+            <s-text color="subdued">A sale starts within about a minute of its start time.</s-text>
+          )}
 
           {!startNow && (
             <label>

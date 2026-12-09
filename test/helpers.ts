@@ -14,13 +14,22 @@ export function createFakeStore(currency = "USD") {
   let loseNextResponses = 0;
   const blocked = new Set<string>();
   let failNextMarks = 0;
+  let ensureError: string | null = null;
+  let ensureCalls = 0;
+  /** Order of writes to the store: "mark" (code block set), "unmark", "price". */
+  const events: string[] = [];
 
   const gateway: AdminGateway = {
+    async ensureCodeBlockActive() {
+      ensureCalls += 1;
+      if (ensureError) throw new Error(ensureError);
+    },
     async setCodeBlock(ids: string[], on: boolean) {
       if (failNextMarks > 0) {
         failNextMarks -= 1;
         throw new Error("Shopify is unavailable (simulated)");
       }
+      events.push(on ? "mark" : "unmark");
       for (const id of ids) {
         if (!variants.has(id)) throw new Error("Variant not found");
         if (on) blocked.add(id);
@@ -53,6 +62,7 @@ export function createFakeStore(currency = "USD") {
     },
     async updateVariantPrices(productId: string, updates: VariantUpdate[]): Promise<UpdateResult> {
       calls.updates += 1;
+      events.push("price");
       if (failNextUpdates > 0) {
         failNextUpdates -= 1;
         throw new Error("Shopify is unavailable (simulated)");
@@ -83,9 +93,15 @@ export function createFakeStore(currency = "USD") {
     variants,
     collections,
     calls,
+    events,
     failVariants,
     /** Variants currently marked "no discount codes". */
     blocked,
+    /** Makes `ensureCodeBlockActive` throw with this message (null = works). */
+    failEnsure(message: string | null) {
+      ensureError = message;
+    },
+    ensureCalls: () => ensureCalls,
     failMarks(n: number) {
       failNextMarks = n;
     },

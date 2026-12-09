@@ -1,5 +1,5 @@
 import type { AdminApiContext } from "@shopify/shopify-app-react-router/server";
-import { createQuery } from "./shopify-gateway.server.ts";
+import { createQuery } from "./graphql-query.server.ts";
 
 /**
  * The "no codes on sale items" Function only runs through an automatic discount. This makes sure the store has one,

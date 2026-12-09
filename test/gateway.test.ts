@@ -197,3 +197,20 @@ test("an update without a price leaves the price out of the request", async () =
   assert.equal("price" in sent[0], false);
   assert.equal(sent[1].price, "9.00");
 });
+
+test("clearing the code block deletes the metafield instead of writing false", async () => {
+  const { admin, calls } = fakeAdmin((op) =>
+    op === "SaleAheadUnmarkVariants" ? { metafieldsDelete: { userErrors: [] } } : new Error("unexpected " + op),
+  );
+  const ids = Array.from({ length: 30 }, (_, i) => `gid://shopify/ProductVariant/${i}`);
+  await createShopifyGateway(admin, "s").setCodeBlock(ids, false);
+  assert.deepEqual(calls.map((c) => c.op), ["SaleAheadUnmarkVariants", "SaleAheadUnmarkVariants"]);
+  const first = calls[0].variables.metafields as { ownerId: string; namespace: string; key: string }[];
+  assert.equal(first.length, 25);
+  assert.deepEqual(first[0], { ownerId: ids[0], namespace: "$app", key: "no_codes" });
+});
+
+test("a failed delete of the code block is reported", async () => {
+  const { admin } = fakeAdmin(() => ({ metafieldsDelete: { userErrors: [{ message: "nope" }] } }));
+  await assert.rejects(createShopifyGateway(admin, "s").setCodeBlock(["gid://shopify/ProductVariant/1"], false), /nope/);
+});

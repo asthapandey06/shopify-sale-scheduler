@@ -37,11 +37,15 @@ export function enforceRateLimit(shop: string): void {
   }
 }
 
+/** The most sales the list page shows. */
+export const SALES_LIST_LIMIT = 200;
+
+/** The newest sales, one more than SALES_LIST_LIMIT so the page can tell when older ones are hidden. */
 export async function listSales(shop: string) {
   const rows = await prisma.sale.findMany({
     where: { shop },
     orderBy: [{ startsAt: "desc" }],
-    take: 200,
+    take: SALES_LIST_LIMIT + 1,
   });
   return rows.map(toSaleRecord);
 }

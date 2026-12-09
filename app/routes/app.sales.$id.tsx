@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { data, useActionData, useFetcher, useLoaderData, useRevalidator } from "react-router";
+import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs, ShouldRevalidateFunction } from "react-router";
+import { data, useActionData, useFetcher, useLoaderData, useNavigate, useRevalidator } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
@@ -16,8 +16,10 @@ import {
 import { assertId, toErrorResponse } from "../services/http.server";
 import { createShopifyGateway, fetchShopCurrency, fetchVariantNames } from "../services/shopify-gateway.server";
 import { findLiveEdits } from "../lib/live-edits";
+import { saleWasDeleted } from "../lib/action-result";
 import { logger } from "../lib/logger";
 import { kickScheduler } from "../services/scheduler.server";
+import { config } from "../config.server";
 import { BUSY_SKIP_MESSAGE, ITEM_STATUS, SALE_STATUS, type ItemStatus } from "../lib/sale-types";
 import { LocalTime, ROUNDING_LABEL, StatusBadge, describeDiscount, formatMoney, gidNumber } from "../components/ui";
 
@@ -66,12 +68,16 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   };
 };
 
+// After a delete the sale is gone: don't reload it (that would 404); the page leaves for the sales list instead.
+export const shouldRevalidate: ShouldRevalidateFunction = ({ actionResult, defaultShouldRevalidate }) =>
+  saleWasDeleted(actionResult) ? false : defaultShouldRevalidate;
+
 type Intent = "cancel" | "end" | "delete" | "restore";
 const INTENTS: Intent[] = ["cancel", "end", "delete", "restore"];
 
 export const action = async ({ request, params }: ActionFunctionArgs) => {
   try {
-    const { session, redirect } = await authenticate.admin(request);
+    const { session } = await authenticate.admin(request);
     enforceRateLimit(session.shop);
     const id = assertId(params.id);
     const form = await request.formData();
@@ -87,16 +93,17 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       case "end":
         if (!(await endSaleNow(session.shop, id))) throw new HttpError(409, "This sale is not running.");
         kickScheduler();
-        return data({ ok: true as const, message: "Ending sale and restoring prices" });
+        return data({ ok: true as const, message: config.schedulerEnabled ? "Ending sale and restoring prices" : "Ending sale. Prices are restored within about a minute." });
       case "restore":
         if (!(await restoreSale(session.shop, id))) throw new HttpError(409, "There are no changed prices to restore.");
         kickScheduler();
-        return data({ ok: true as const, message: "Restoring original prices" });
+        return data({ ok: true as const, message: config.schedulerEnabled ? "Restoring original prices" : "Restoring original prices. This takes up to a minute." });
       case "delete":
         if (!(await deleteSale(session.shop, id))) {
           throw new HttpError(409, "Only finished sales with no changed prices can be deleted.");
         }
-        return redirect("/app");
+        // Not a server redirect: reloading this page's data after the delete would 404 and show an error page.
+        return data({ ok: true as const, message: "Sale deleted", deleted: true as const });
     }
   } catch (error) {
     return toErrorResponse(error, { route: "sales.detail" });
@@ -129,10 +136,14 @@ export default function SaleDetail() {
   const shopify = useAppBridge();
   const busy = fetcher.state !== "idle";
 
+  const navigate = useNavigate();
+
   const result = fetcher.data ?? actionData;
   useEffect(() => {
-    if (result) shopify.toast.show(result.message, { isError: !result.ok });
-  }, [result, shopify]);
+    if (!result) return;
+    shopify.toast.show(result.message, { isError: !result.ok });
+    if (saleWasDeleted(result)) navigate("/app");
+  }, [result, shopify, navigate]);
 
   // Poll while the worker is changing prices, or when a start/end time is near.
   useEffect(() => {

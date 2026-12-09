@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { CODE_BLOCK_KEY, CODE_BLOCK_NAMESPACE } from "../app/lib/code-block-marker.ts";
+import { createShopifyGateway } from "../app/services/shopify-gateway.server.ts";
 import { cartLinesDiscountsGenerateRun } from "../extensions/saleahead-no-codes/src/cart_lines_discounts_generate_run.js";
 import { CODE_BLOCK_TITLE, ensureCodeBlockDiscount } from "../app/services/code-block.server.ts";
 
@@ -50,4 +53,24 @@ test("the Function's automatic discount is created once, or switched back on", a
   await ensureCodeBlockDiscount(off.admin, "s");
   assert.deepEqual(off.names, ["SaleAheadCodeBlock", "SaleAheadActivateCodeBlock"]);
   await assert.rejects(ensureCodeBlockDiscount(fakeAdmin([], [{ message: "no function" }]).admin, "s"), /no function/);
+});
+
+test("the Function reads the same metafield namespace and key that the app writes", async () => {
+  const graphql = readFileSync(
+    new URL("../extensions/saleahead-no-codes/src/cart_lines_discounts_generate_run.graphql", import.meta.url),
+    "utf8",
+  );
+  const read = /metafield\(\s*namespace:\s*"([^"]*)"\s*,\s*key:\s*"([^"]*)"\s*\)/.exec(graphql);
+  assert.ok(read, "the Function query must name the metafield namespace and key");
+  assert.deepEqual([read[1], read[2]], [CODE_BLOCK_NAMESPACE, CODE_BLOCK_KEY]);
+
+  let written: { namespace?: string; key?: string }[] = [];
+  const admin = {
+    graphql: async (_q: string, options?: { variables?: { metafields: typeof written } }) => {
+      written = options?.variables?.metafields ?? [];
+      return new Response(JSON.stringify({ data: { metafieldsSet: { userErrors: [] } } }));
+    },
+  } as unknown as Parameters<typeof createShopifyGateway>[0];
+  await createShopifyGateway(admin, "s").setCodeBlock(["gid://shopify/ProductVariant/1"], true);
+  assert.deepEqual([written[0]?.namespace, written[0]?.key], [CODE_BLOCK_NAMESPACE, CODE_BLOCK_KEY]);
 });

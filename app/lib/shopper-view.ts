@@ -163,6 +163,8 @@ export interface SaleCheck {
   shopper: ShopperCheck | null;
   /** Null when not asked for, or when discounts can't be read. */
   stacking: StackingCheck | null;
+  /** True when other discounts were to be checked but couldn't be read (too slow, or Shopify failed). */
+  discountsUnchecked: boolean;
 }
 
 /** Both pre-scheduling checks from one price lookup. Either one failing leaves the other, and scheduling, untouched. */
@@ -173,16 +175,20 @@ export async function checkSale(
   options: LookupOptions = {},
 ): Promise<SaleCheck> {
   const found = await lookUp(gateway, request, options.limit ?? CHECK_LIMIT, options);
-  if (!found) return { shopper: null, stacking: null };
+  if (!found) return { shopper: null, stacking: null, discountsUnchecked: discounts !== null };
   const { currencyCode, variants, busy, partial } = found;
   const free = variants.filter((v) => !busy.has(v.id));
   const terms = { ...request, currencyCode };
   const shopper = { ...reviewShownDiscounts(free, terms), currencyCode, partial };
-  if (!discounts) return { shopper, stacking: null };
+  if (!discounts) return { shopper, stacking: null, discountsUnchecked: false };
 
   const { reader, startsAt, endsAt } = discounts;
   const review = await within(options, () => reviewStacking(reader, free, { ...terms, startsAt, endsAt }));
-  return { shopper, stacking: review && { ...review, currencyCode, partial: review.partial || partial } };
+  return {
+    shopper,
+    stacking: review && { ...review, currencyCode, partial: review.partial || partial },
+    discountsUnchecked: review === null,
+  };
 }
 
 /** What each variant would cost during the sale, based on today's prices. Returns null when they can't be read. */
