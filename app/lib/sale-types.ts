@@ -158,8 +158,16 @@ export class LeaseLostError extends Error {
 
 /** Errors that will not succeed on retry (bad data, limits exceeded). */
 export class PermanentError extends Error {
-  constructor(message: string) {
+  /**
+   * `reason` is a stable machine-readable code (kept in the audit log and server log). `callerState` marks a problem
+   * with the merchant's own state (e.g. no subscription), which is reported but is not a system error.
+   */
+  readonly reason: string | undefined;
+  readonly callerState: boolean;
+  constructor(message: string, reason?: string, callerState = false) {
     super(message);
+    this.reason = reason;
+    this.callerState = callerState;
     this.name = "PermanentError";
   }
 }

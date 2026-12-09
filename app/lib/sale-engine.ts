@@ -55,6 +55,8 @@ export interface TickResult {
 const DEFAULT_LEASE_MS = 5 * 60 * 1000;
 const DEFAULT_MAX_ACTIVATION_ATTEMPTS = 5;
 const DEFAULT_BATCH = 100;
+const CODE_BLOCK_START_MESSAGE =
+  "Couldn't turn on discount code blocking, so the sale did not start and no prices were changed. Try again, or allow discount codes for this sale.";
 
 export function backoffMs(attempt: number, capMs: number): number {
   return Math.min(capMs, 60_000 * 2 ** Math.max(0, attempt - 1));
@@ -277,7 +279,7 @@ export function createSaleEngine(deps: EngineDeps) {
     let pricesMayBeWritten = false;
     try {
       if (!(await repo.isBillingActive(sale.shop))) {
-        throw new PermanentError("The shop has no active subscription. Choose a plan to run sales.");
+        throw new PermanentError("The shop has no active subscription. Choose a plan to run sales.", "NO_ACTIVE_SUBSCRIPTION", true);
       }
       const gateway = await deps.gateway(sale.shop);
       if (sale.blockCodes) {
@@ -286,7 +288,10 @@ export function createSaleEngine(deps: EngineDeps) {
         try {
           await gateway.ensureCodeBlockActive();
         } catch (error) {
-          throw new PermanentError(`Couldn't turn on discount code blocking, so the sale did not start. ${errorMessage(error)}`);
+          if (error instanceof LeaseLostError) throw error;
+          // Shopify's own text stays in the log; the merchant gets a fixed message.
+          logger.warn("Code blocking discount could not be made active", { shop: sale.shop, saleId: sale.id, error: errorMessage(error) });
+          throw new PermanentError(CODE_BLOCK_START_MESSAGE, "CODE_BLOCK_DISCOUNT_UNAVAILABLE");
         }
       }
       // A snapshot taken just now already read live prices; only a resumed activation re-checks them.
@@ -306,7 +311,8 @@ export function createSaleEngine(deps: EngineDeps) {
           await gateway.setCodeBlock(marked, true);
         } catch (error) {
           if (error instanceof LeaseLostError) throw error;
-          throw new PermanentError(`Couldn't turn on discount code blocking, so the sale did not start. ${errorMessage(error)}`);
+          logger.warn("Code blocking marker could not be written", { shop: sale.shop, saleId: sale.id, error: errorMessage(error) });
+          throw new PermanentError(CODE_BLOCK_START_MESSAGE, "CODE_BLOCK_MARK_FAILED");
         }
       }
 
@@ -357,6 +363,16 @@ export function createSaleEngine(deps: EngineDeps) {
       const attempts = sale.attempts + 1;
       const message = errorMessage(error);
       const permanent = error instanceof PermanentError;
+      const reason = error instanceof PermanentError ? error.reason : undefined;
+      // A problem with the merchant's own state (no subscription) is reported, not a system error.
+      const logFailure = (text: string) =>
+        (error instanceof PermanentError && error.callerState ? logger.warn : logger.error)(text, {
+          shop: sale.shop,
+          saleId: sale.id,
+          error: message,
+          reason,
+          attempts,
+        });
 
       if ((permanent || attempts >= maxActivationAttempts) && freshSnapshot && !pricesMayBeWritten) {
         // The snapshot was saved but no price was written: end the sale cleanly as failed instead of rolling back.
@@ -374,8 +390,8 @@ export function createSaleEngine(deps: EngineDeps) {
         await repo.setItemStatuses(waiting.map((i) => ({ id: i.id, status: ITEM_STATUS.SKIPPED, message: "The sale did not start" })));
         const failedClean = await transition(sale, SALE_STATUS.ACTIVATING, { status: SALE_STATUS.FAILED, attempts, nextAttemptAt: null, lastError: message });
         if (failedClean) {
-          await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.activation_failed", detail: { message, attempts } });
-          logger.error("Sale activation failed before any price was written", { shop: sale.shop, saleId: sale.id, error: message, attempts });
+          await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.activation_failed", detail: { message, attempts, reason } });
+          logFailure("Sale activation failed before any price was written");
         }
         return;
       }
@@ -398,8 +414,8 @@ export function createSaleEngine(deps: EngineDeps) {
           stopped = await transition(sale, SALE_STATUS.ACTIVATING, { status: SALE_STATUS.FAILED, attempts, nextAttemptAt: null, lastError: message });
         }
         if (stopped) {
-          await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.activation_failed", detail: { message, attempts } });
-          logger.error("Sale activation failed", { shop: sale.shop, saleId: sale.id, error: message, attempts });
+          await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.activation_failed", detail: { message, attempts, reason } });
+          logFailure("Sale activation failed");
         }
       } else {
         await transition(sale, SALE_STATUS.ACTIVATING, {

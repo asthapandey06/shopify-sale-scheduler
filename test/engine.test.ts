@@ -247,6 +247,7 @@ test("no active subscription: the sale fails on the first try with a clear messa
   const sale = mem.sales.get("sale_1")!;
   assert.equal(sale.status, "FAILED");
   assert.match(sale.lastError ?? "", /subscription/);
+  assert.equal(mem.auditLog.find((a) => a.action === "sale.activation_failed")?.detail?.reason, "NO_ACTIVE_SUBSCRIPTION");
   assert.equal(sale.nextAttemptAt, null);
   assert.equal(mem.items.size, 0);
   assert.equal(store.calls.updates, 0);
@@ -654,6 +655,8 @@ test("if marking fails the sale fails at once and no price is touched", async ()
   const sale = mem.sales.get("sale_1")!;
   assert.equal(sale.status, "FAILED");
   assert.match(sale.lastError ?? "", /discount code/i);
+  assert.doesNotMatch(sale.lastError ?? "", /simulated|Shopify is unavailable/, "raw Shopify text is not shown to the merchant");
+  assert.equal(mem.auditLog.find((a) => a.action === "sale.activation_failed")?.detail?.reason, "CODE_BLOCK_MARK_FAILED");
   assert.deepEqual([price("11").price, price("12").price], ["100.00", "50.00"]);
   assert.equal(store.events.includes("price"), false);
   assert.equal(store.blocked.size, 0);
@@ -706,7 +709,9 @@ test("a sale that blocks codes fails at once, with nothing changed, if code bloc
   await engine.tick();
   const sale = mem.sales.get("sale_1")!;
   assert.equal(sale.status, "FAILED");
-  assert.match(sale.lastError ?? "", /not installed/);
+  assert.match(sale.lastError ?? "", /discount code/i);
+  assert.doesNotMatch(sale.lastError ?? "", /not installed/, "raw Shopify text is not shown to the merchant");
+  assert.equal(mem.auditLog.find((a) => a.action === "sale.activation_failed")?.detail?.reason, "CODE_BLOCK_DISCOUNT_UNAVAILABLE");
   assert.equal(mem.items.size, 0);
   assert.deepEqual([price("11").price, price("12").price], ["100.00", "50.00"]);
   assert.equal(store.events.length, 0);
