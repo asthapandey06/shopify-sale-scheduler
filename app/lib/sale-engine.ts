@@ -280,6 +280,15 @@ export function createSaleEngine(deps: EngineDeps) {
         throw new Error("The shop has no active subscription. Choose a plan to run sales.");
       }
       const gateway = await deps.gateway(sale.shop);
+      if (sale.blockCodes) {
+        // The merchant may have deleted or switched off the discount since the sale was created. Checked before the
+        // snapshot, so a failure leaves nothing to undo.
+        try {
+          await gateway.ensureCodeBlockActive();
+        } catch (error) {
+          throw new PermanentError(`Couldn't turn on discount code blocking, so the sale did not start. ${errorMessage(error)}`);
+        }
+      }
       // A snapshot taken just now already read live prices; only a resumed activation re-checks them.
       freshSnapshot = (await repo.countItems(sale.id)) === 0;
       if (freshSnapshot) await snapshot(sale, gateway);

@@ -144,6 +144,8 @@ export interface AdminGateway {
   updateVariantPrices(productId: string, updates: VariantUpdate[]): Promise<UpdateResult>;
   /** Marks variants so the checkout Function rejects codes for them, or clears the mark. Throws on failure. */
   setCodeBlock(variantIds: string[], blocked: boolean): Promise<void>;
+  /** Makes sure the store's "no codes" discount exists and is active, or throws. Needed before a sale that blocks codes starts. */
+  ensureCodeBlockActive(): Promise<void>;
 }
 
 /** This worker no longer holds the shop lease; it must stop touching the shop's prices. */

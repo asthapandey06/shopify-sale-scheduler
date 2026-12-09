@@ -14,10 +14,16 @@ export function createFakeStore(currency = "USD") {
   let loseNextResponses = 0;
   const blocked = new Set<string>();
   let failNextMarks = 0;
+  let ensureError: string | null = null;
+  let ensureCalls = 0;
   /** Order of writes to the store: "mark" (code block set), "unmark", "price". */
   const events: string[] = [];
 
   const gateway: AdminGateway = {
+    async ensureCodeBlockActive() {
+      ensureCalls += 1;
+      if (ensureError) throw new Error(ensureError);
+    },
     async setCodeBlock(ids: string[], on: boolean) {
       if (failNextMarks > 0) {
         failNextMarks -= 1;
@@ -91,6 +97,11 @@ export function createFakeStore(currency = "USD") {
     failVariants,
     /** Variants currently marked "no discount codes". */
     blocked,
+    /** Makes `ensureCodeBlockActive` throw with this message (null = works). */
+    failEnsure(message: string | null) {
+      ensureError = message;
+    },
+    ensureCalls: () => ensureCalls,
     failMarks(n: number) {
       failNextMarks = n;
     },

@@ -686,6 +686,35 @@ test("a failed unmark keeps the sale restoring until it works", async () => {
   assert.equal(store.blocked.size, 0);
 });
 
+test("a sale that blocks codes fails at once, with nothing changed, if code blocking can't be made active", async () => {
+  const { mem, engine, store, addSale, price } = setup();
+  addSale({ blockCodes: true });
+  store.failEnsure("The discount function is not installed");
+  await engine.tick();
+  const sale = mem.sales.get("sale_1")!;
+  assert.equal(sale.status, "FAILED");
+  assert.match(sale.lastError ?? "", /not installed/);
+  assert.equal(mem.items.size, 0);
+  assert.deepEqual([price("11").price, price("12").price], ["100.00", "50.00"]);
+  assert.equal(store.events.length, 0);
+});
+
+test("code blocking is checked when the sale starts, and only for sales that block codes", async () => {
+  const { time, engine, store, addSale } = setup();
+  addSale({ id: "sale_a", blockCodes: true });
+  await engine.tick();
+  assert.equal(store.ensureCalls(), 1);
+  const second = setup();
+  second.addSale();
+  await second.engine.tick();
+  assert.equal(second.store.ensureCalls(), 0);
+  // Ending a sale never needs it, even when it can't be made active.
+  store.failEnsure("broken");
+  time.set("2026-11-01T12:00:00Z");
+  await engine.tick();
+  assert.equal(store.ensureCalls(), 1);
+});
+
 test("an edited price still has its code block cleared, and a deleted variant doesn't stall the end", async () => {
   const { mem, time, engine, store, addSale, price } = setup();
   addSale({ blockCodes: true });

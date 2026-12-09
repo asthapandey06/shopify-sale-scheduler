@@ -1,8 +1,12 @@
 import type { AdminApiContext } from "@shopify/shopify-app-react-router/server";
 import { logger } from "../lib/logger.ts";
+import { createQuery, isThrottled } from "./graphql-query.server.ts";
+import { ensureCodeBlockDiscount } from "./code-block.server.ts";
 import { CODE_BLOCK_KEY, CODE_BLOCK_NAMESPACE } from "../lib/code-block-marker.ts";
 import type { AdminGateway, UpdateResult, VariantPrice, VariantUpdate } from "../lib/sale-types.ts";
 import type { TargetType } from "../lib/validation.ts";
+
+export { createQuery, isThrottled };
 
 /**
  * Admin GraphQL implementation of the engine's AdminGateway.
@@ -12,47 +16,11 @@ import type { TargetType } from "../lib/validation.ts";
  * retried by the client itself (`tries`).
  */
 
-const MAX_THROTTLE_RETRIES = 6;
 const VARIANT_PAGE = 250;
 const PRODUCT_PAGE = 250;
 const NODES_PAGE = 100;
 /** Shopify's limit for one metafieldsSet call. */
 const METAFIELD_PAGE = 25;
-
-const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-interface GraphqlErrorLike {
-  message?: string;
-  body?: { errors?: { graphQLErrors?: { extensions?: { code?: string } }[] } };
-}
-
-export function isThrottled(error: unknown): boolean {
-  const e = error as GraphqlErrorLike | undefined;
-  if (e?.body?.errors?.graphQLErrors?.some((g) => g?.extensions?.code === "THROTTLED")) return true;
-  return typeof e?.message === "string" && /throttled/i.test(e.message);
-}
-
-/** A GraphQL call that returns `data` and backs off when Shopify throttles. */
-export function createQuery(admin: Pick<AdminApiContext, "graphql">, shop: string, sleep: (ms: number) => Promise<void> = defaultSleep) {
-  return async function query<T>(operation: string, variables: Record<string, unknown> = {}): Promise<T> {
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        const response = await admin.graphql(operation, { variables, tries: 3 });
-        const json = (await response.json()) as unknown as { data?: T };
-        if (!json.data) throw new Error("Shopify returned no data");
-        return json.data;
-      } catch (error) {
-        if (isThrottled(error) && attempt < MAX_THROTTLE_RETRIES) {
-          const wait = Math.min(10_000, 1000 * 2 ** attempt);
-          logger.warn("Shopify API throttled, backing off", { shop, waitMs: wait });
-          await sleep(wait);
-          continue;
-        }
-        throw error;
-      }
-    }
-  };
-}
 
 export function createShopifyGateway(
   admin: Pick<AdminApiContext, "graphql">,
@@ -122,6 +90,10 @@ export function createShopifyGateway(
   }
 
   return {
+    async ensureCodeBlockActive() {
+      await ensureCodeBlockDiscount(admin, shop, { sleep: options.sleep });
+    },
+
     async getShopCurrency() {
       const data = await query<{ shop: { currencyCode: string } }>(
         `#graphql
