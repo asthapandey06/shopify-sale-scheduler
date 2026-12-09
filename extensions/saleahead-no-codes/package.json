@@ -16,7 +16,7 @@
       "omitOperationSuffix": true
     }
   },
-  "dependencies": {
+  "devDependencies": {
     "@shopify/shopify_function": "^2.0.1"
   }
 }
