@@ -239,6 +239,19 @@ test("no active subscription: sale does not start", async () => {
   assert.equal(price("11").price, "100.00");
 });
 
+test("no active subscription: the sale fails on the first try with a clear message and no retries", async () => {
+  const { mem, engine, store, addSale } = setup();
+  mem.setBilling(SHOP, false);
+  addSale();
+  await engine.tick();
+  const sale = mem.sales.get("sale_1")!;
+  assert.equal(sale.status, "FAILED");
+  assert.match(sale.lastError ?? "", /subscription/);
+  assert.equal(sale.nextAttemptAt, null);
+  assert.equal(mem.items.size, 0);
+  assert.equal(store.calls.updates, 0);
+});
+
 test("ending still works after the subscription lapses", async () => {
   const { mem, time, engine, addSale, price } = setup();
   addSale();

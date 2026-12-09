@@ -277,7 +277,7 @@ export function createSaleEngine(deps: EngineDeps) {
     let pricesMayBeWritten = false;
     try {
       if (!(await repo.isBillingActive(sale.shop))) {
-        throw new Error("The shop has no active subscription. Choose a plan to run sales.");
+        throw new PermanentError("The shop has no active subscription. Choose a plan to run sales.");
       }
       const gateway = await deps.gateway(sale.shop);
       if (sale.blockCodes) {
