@@ -4,7 +4,7 @@ query CartInput {
       merchandise {
         __typename
         ... on ProductVariant {
-          noCodes: metafield(key: "no_codes") {
+          noCodes: metafield(namespace: "$app", key: "no_codes") {
             value
           }
         }

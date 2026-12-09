@@ -1,5 +1,6 @@
 import type { AdminApiContext } from "@shopify/shopify-app-react-router/server";
 import { logger } from "../lib/logger.ts";
+import { CODE_BLOCK_KEY, CODE_BLOCK_NAMESPACE } from "../lib/code-block-marker.ts";
 import type { AdminGateway, UpdateResult, VariantPrice, VariantUpdate } from "../lib/sale-types.ts";
 import type { TargetType } from "../lib/validation.ts";
 
@@ -183,10 +184,11 @@ export function createShopifyGateway(
             metafieldsSet(metafields: $metafields) { userErrors { message } }
           }`,
           {
-            // No namespace: Shopify uses the app's own reserved one, which the checkout Function reads.
+            // The app's reserved namespace, the same one the checkout Function reads.
             metafields: variantIds.slice(i, i + METAFIELD_PAGE).map((ownerId) => ({
               ownerId,
-              key: "no_codes",
+              namespace: CODE_BLOCK_NAMESPACE,
+              key: CODE_BLOCK_KEY,
               type: "boolean",
               value: String(blocked),
             })),
