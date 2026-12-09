@@ -1,5 +1,5 @@
 import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { Outlet, isRouteErrorResponse, useLoaderData, useRouteError } from "react-router";
+import { Outlet, isRouteErrorResponse, useLoaderData, useLocation, useRouteError } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 
@@ -9,6 +9,7 @@ import { ensureShop } from "../services/sale-repo.server";
 import { checkPlan } from "../services/plan-check.server";
 import { logger } from "../lib/logger";
 import { ErrorPage } from "../components/error-page";
+import { notFoundCopy } from "../lib/not-found";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, billing } = await authenticate.admin(request);
@@ -44,9 +45,11 @@ export default function App() {
 // included in the response. Our own 404s and unexpected errors get a friendly page instead of a blank screen.
 export function ErrorBoundary() {
   const error = useRouteError();
+  const { pathname } = useLocation();
   if (isRouteErrorResponse(error)) {
     if (error.status === 404) {
-      return <ErrorPage title="Sale not found" message="This sale doesn't exist or was deleted." />;
+      const { title, message } = notFoundCopy(pathname);
+      return <ErrorPage title={title} message={message} />;
     }
     return boundary.error(error);
   }

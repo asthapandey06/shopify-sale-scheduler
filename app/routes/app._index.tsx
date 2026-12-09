@@ -10,9 +10,11 @@ import {
   countRunningSales,
   isShopPaused,
   listSales,
+  SALES_LIST_LIMIT,
 } from "../services/sales.server";
 import { checkPlan } from "../services/plan-check.server";
 import { fetchShopCurrency } from "../services/shopify-gateway.server";
+import { capList } from "../lib/paging";
 import { LocalTime, StatusBadge, describeDiscount } from "../components/ui";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -27,7 +29,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const changedPrices = check.hasActivePayment || paused ? 0 : await prisma.saleItem.count({ where: { shop, status: ITEM_STATUS.APPLIED } });
   if (shouldRedirectToPlan({ hasActivePayment: check.hasActivePayment, paused, changedPrices })) throw redirect("/app/billing");
 
-  const [sales, running] = await Promise.all([listSales(shop), countRunningSales(shop)]);
+  const [allSales, running] = await Promise.all([listSales(shop), countRunningSales(shop)]);
+  const { items: sales, more: moreSales } = capList(allSales, SALES_LIST_LIMIT);
   // A sale has no currency until it is first snapshotted; scheduled ones show the shop's.
   const shopCurrency = sales.some((s) => !s.currencyCode) ? await fetchShopCurrency(admin, shop) : null;
 
@@ -35,6 +38,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     hasPlan: check.hasActivePayment,
     paused,
     running,
+    moreSales,
+    salesLimit: SALES_LIST_LIMIT,
     trialDays: config.billing.trialDays,
     sales: sales.map((s) => ({
       id: s.id,
@@ -51,7 +56,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 };
 
 export default function SalesIndex() {
-  const { sales, hasPlan, paused, running, trialDays } = useLoaderData<typeof loader>();
+  const { sales, moreSales, salesLimit, hasPlan, paused, running, trialDays } = useLoaderData<typeof loader>();
 
   return (
     <s-page heading="Scheduled sales">
@@ -142,6 +147,11 @@ export default function SalesIndex() {
               ))}
             </s-table-body>
           </s-table>
+          {moreSales && (
+            <s-box padding="base">
+              <s-text color="subdued">Showing the newest {salesLimit} sales. Older sales are not listed.</s-text>
+            </s-box>
+          )}
         </s-section>
       )}
     </s-page>

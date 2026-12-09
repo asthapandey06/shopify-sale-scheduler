@@ -19,6 +19,7 @@ import { findLiveEdits } from "../lib/live-edits";
 import { saleWasDeleted } from "../lib/action-result";
 import { logger } from "../lib/logger";
 import { kickScheduler } from "../services/scheduler.server";
+import { config } from "../config.server";
 import { BUSY_SKIP_MESSAGE, ITEM_STATUS, SALE_STATUS, type ItemStatus } from "../lib/sale-types";
 import { LocalTime, ROUNDING_LABEL, StatusBadge, describeDiscount, formatMoney, gidNumber } from "../components/ui";
 
@@ -92,11 +93,11 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       case "end":
         if (!(await endSaleNow(session.shop, id))) throw new HttpError(409, "This sale is not running.");
         kickScheduler();
-        return data({ ok: true as const, message: "Ending sale and restoring prices" });
+        return data({ ok: true as const, message: config.schedulerEnabled ? "Ending sale and restoring prices" : "Ending sale. Prices are restored within about a minute." });
       case "restore":
         if (!(await restoreSale(session.shop, id))) throw new HttpError(409, "There are no changed prices to restore.");
         kickScheduler();
-        return data({ ok: true as const, message: "Restoring original prices" });
+        return data({ ok: true as const, message: config.schedulerEnabled ? "Restoring original prices" : "Restoring original prices. This takes up to a minute." });
       case "delete":
         if (!(await deleteSale(session.shop, id))) {
           throw new HttpError(409, "Only finished sales with no changed prices can be deleted.");

@@ -17,6 +17,7 @@ import { createSale, enforceRateLimit } from "../services/sales.server";
 import { checkPlan } from "../services/plan-check.server";
 import { toErrorResponse, type ActionFailure } from "../services/http.server";
 import { kickScheduler } from "../services/scheduler.server";
+import { config } from "../config.server";
 import { createShopifyGateway, fetchShopCurrency, fetchVariantNames } from "../services/shopify-gateway.server";
 import { createPrismaSaleRepo } from "../services/sale-repo.server";
 import { ROUNDING_LABEL, formatMoney, formatPercent, subscribeNever } from "../components/ui";
@@ -30,7 +31,8 @@ async function requirePlan(request: Request, options: { fresh?: boolean } = {}) 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, session } = await requirePlan(request);
   // null when the lookup fails: the page says so, instead of showing prices in a currency it guessed.
-  return { currencyCode: await fetchShopCurrency(admin, session.shop) };
+  // `checkedEveryMinute`: with the background timer off, a worker checks about once a minute, so a start isn't instant.
+  return { currencyCode: await fetchShopCurrency(admin, session.shop), checkedEveryMinute: !config.schedulerEnabled };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -204,7 +206,7 @@ const inputStyle = {
 const inputErrorStyle = { ...inputStyle, border: "1px solid var(--s-color-border-critical, #e51c00)" };
 
 export default function NewSale() {
-  const { currencyCode } = useLoaderData<typeof loader>();
+  const { currencyCode, checkedEveryMinute } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const errors: Record<string, string> = (actionData && "errors" in actionData && actionData.errors) || {};
   const submit = useSubmit();
@@ -668,6 +670,10 @@ export default function NewSale() {
               setStartNow(e.currentTarget.checked);
             }}
           ></s-checkbox>
+
+          {checkedEveryMinute && (
+            <s-text color="subdued">A sale starts within about a minute of its start time.</s-text>
+          )}
 
           {!startNow && (
             <label>
