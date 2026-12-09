@@ -88,6 +88,7 @@ function engineSetup() {
     discountValue: "20",
     rounding: "NONE",
     targetType: "PRODUCTS",
+    blockCodes: false,
     targets: [{ id: "gid://shopify/Product/1", title: "Shirt" }],
     startsAt: new Date("2026-11-01T10:00:00Z"),
     endsAt: new Date("2026-11-01T12:00:00Z"),

@@ -41,7 +41,7 @@ Legend: ✅ met in code · 🔧 fixed during this audit · 🟡 you must do it (
 | Req | Requirement | Status | Evidence |
 | --- | --- | --- | --- |
 | 3.1.1 | Valid TLS | 🟡 | Boot refuses a non-https `SHOPIFY_APP_URL` in production; your host must serve a valid certificate |
-| 3.2.x | Only necessary scopes | ✅ | Only `write_products`; boot fails if extra scopes are configured |
+| 3.2.x | Only necessary scopes | ✅ | `write_products` to change prices; `write_discounts` to warn when other discounts stack on a sale and to create the one automatic discount that runs the code-rejecting Function. Boot fails if extra scopes are configured |
 | Mandatory compliance webhooks | `customers/data_request`, `customers/redact`, `shop/redact`, 401 on bad HMAC | ✅ | Declared in `shopify.app.toml`; handlers in `app/routes/webhooks.*`; HMAC verified by the library (invalid → 401) |
 | Clickjacking protection | Frame only inside the shop's admin | ✅ | Per-shop `frame-ancestors` CSP via `addDocumentResponseHeaders`; public pages (`/`, `/privacy`, `/auth/login`) send `frame-ancestors 'none'` |
 
@@ -50,7 +50,7 @@ Legend: ✅ met in code · 🔧 fixed during this audit · 🟡 you must do it (
 | Req | Requirement | Status | What to do |
 | --- | --- | --- | --- |
 | 4.1.1 | Same name in dashboard and listing | 🟡 | Use one name everywhere, including `name` in `shopify.app.toml` |
-| 4.1.2 | Unique name | ✅ (confirm on save) | Owner searched apps.shopify.com for "PriceTide" on Oct 27, 2026: no app with that name in the results (similar names only: Pricefy, PricePirate, Pricewise, PriceIQ…). The Partner Dashboard rejects duplicate listing names when you save. Close competitors to position against: PriceGrid (bulk edit + sales that restore), Wi Flash Sale |
+| 4.1.2 | Unique name | 🟡 (confirm on save) | Renamed to SaleAhead on Dec 8, 2026 (earlier names: PriceTide, Price Boomerang). App Store searches for "SaleAhead", "Sale Ahead" and "Sail Ahead" showed no app of that name in the first results and `/saleahead` did not exist. A Swiss recruitment firm trades as SalesAhead. Trademarks and domains not checked. The Partner Dashboard rejects duplicate listing names when you save |
 | 4.2.1–4.2.3 | Accurate pricing, only in the Pricing section, not in images | 🟡 | Use the pricing text in section 2; keep prices out of screenshots and description |
 | 4.3.1 | Online Store requirement | 🟡 | Do **not** mark Online Store as required (the app works on any sales channel's base prices) |
 | 4.3.2 | Languages | 🟡 | English only |
@@ -70,13 +70,13 @@ mobile builder, donation or blockchain features.
 
 ## 2. Listing copy (compliant draft)
 
-Replace `PriceTide` with your new unique name.
+App name: **SaleAhead** (30-character limit).
 
 **App card subtitle** (≤ 62 chars):
 Schedule sales on products and collections with auto-restore
 
 **App introduction:**
-Plan a sale once and let it run on its own. PriceTide lowers prices at the start time and puts them back
+Plan a sale once and let it run on its own. SaleAhead lowers prices at the start time and puts them back
 when the sale ends, so you don't have to edit products by hand at midnight.
 
 **App details:**
@@ -94,8 +94,6 @@ every variant.
 
 **Pricing section:** Pro — $9.99 every 30 days, 7-day free trial. (Must match `PLAN_PRICE` and `TRIAL_DAYS`.)
 
-**Name ideas to check for uniqueness:** Markdown Window, PriceTide, Sale Timer Pro, Clockwork Markdowns,
-Tempo Sales. Search apps.shopify.com for each before choosing.
 
 ## 3. Reviewer testing instructions and screencast
 
@@ -118,7 +116,7 @@ Tempo Sales. Search apps.shopify.com for each before choosing.
 **30-second demo cut (real app, for the listing video slot or social).** Record the actual app in your dev
 store; don't speed up the scheduler wait (up to a minute or two), cut it instead.
 
-Prepare first: a dev store with 3 products (one with a compare-at price), PriceTide installed with the test
+Prepare first: a dev store with 3 products (one with a compare-at price), SaleAhead installed with the test
 plan approved, browser at 100% zoom in a 1920×1080 window, bookmarks bar and other tabs hidden, a clean demo
 store name. Record with OBS, Loom or Chrome's screen recorder at 30 fps, no cursor highlight effects, and add
 captions plus licensed music afterwards.
@@ -131,7 +129,7 @@ captions plus licensed music afterwards.
 | 12–17 s | Open a product in the admin: price drops, compare-at shows the old price | Sale price + "was" price |
 | 17–20 s | Back in the app: variant table **On sale**; click **End sale now** → confirm | End early anytime |
 | 20–25 s | Product page: original price and compare-at restored (the one without a compare-at has none again) | Originals restored exactly |
-| 25–30 s | Sales list with the ended sale, then the PriceTide logo end card from `marketing/launch-video` | PriceTide: scheduled sales for Shopify |
+| 25–30 s | Sales list with the ended sale, then the SaleAhead logo end card from `marketing/launch-video` | SaleAhead: scheduled sales for Shopify |
 
 ## 4. Live test plan (do this before submitting — catches 2.1.1/2.1.2 failures)
 
@@ -161,7 +159,7 @@ Run on a development store with production-like settings (deployed app, real Pos
 Code-side status (Oct 27, 2026): typecheck, lint, build, 72 unit tests and 16 PostgreSQL integration tests
 pass; `npm audit --omit=dev` reports 0 vulnerabilities; production Docker image builds and runs healthy.
 
-- [x] App name checked on apps.shopify.com (Oct 27, 2026); confirm when saving the listing (4.1.2)
+- [x] App name checked on apps.shopify.com (Dec 8, 2026); confirm when saving the listing (4.1.2)
 - [ ] Separate dev app linked for `npm run dev`, so development never repoints the production app (DEPLOY.md › 0)
 - [ ] App deployed on https following DEPLOY.md: `NODE_ENV=production`, `SUPPORT_EMAIL`, `APP_OWNER_NAME`,
       Neon pooled `DATABASE_URL` + direct `DIRECT_URL`, encryption key saved in a password manager
@@ -174,5 +172,5 @@ pass; `npm audit --omit=dev` reports 0 vulnerabilities; production Docker image 
 - [ ] Listing: icon (1200×1200, no pricing/claims), 3–6 screenshots from the dev store, screencast (section 3),
       privacy policy URL `https://<app>/privacy`, Pricing section matching `PLAN_PRICE`/`TRIAL_DAYS`
       ($9.99 / 30 days, 7-day trial), support email
-- [ ] Listing copy explains what sets PriceTide apart from similar apps (merchant edits kept, exact restore,
-      pause/resume), without superlatives (4.3.3–4.3.4)
+- [ ] Listing copy explains what sets SaleAhead apart from similar apps (warning when other discounts
+      stack on a sale, preview, merchant edits kept, exact restore), without superlatives (4.3.3–4.3.4)

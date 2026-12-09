@@ -53,6 +53,8 @@ export interface SaleRecord {
   targets: SaleTarget[];
   startsAt: Date;
   endsAt: Date;
+  /** Reject discount codes at checkout while this sale's prices are in the cart. */
+  blockCodes: boolean;
   currencyCode: string | null;
   attempts: number;
   nextAttemptAt: Date | null;
@@ -108,7 +110,7 @@ export interface SaleRepo {
   setItemStatuses(updates: { id: string; status: ItemStatus; message: string | null }[]): Promise<void>;
   findBusyVariants(shop: string, excludeSaleId: string, variantIds: string[]): Promise<Set<string>>;
   isBillingActive(shop: string): Promise<boolean>;
-  /** The merchant paused PriceTide: scheduled sales must not start (restores still run). */
+  /** The merchant paused SaleAhead: scheduled sales must not start (restores still run). */
   isShopPaused(shop: string): Promise<boolean>;
   audit(entry: AuditEntry): Promise<void>;
 }
@@ -140,6 +142,8 @@ export interface AdminGateway {
   /** Current prices; variants that no longer exist are absent from the map. */
   getVariantPrices(variantIds: string[]): Promise<Map<string, VariantPrice>>;
   updateVariantPrices(productId: string, updates: VariantUpdate[]): Promise<UpdateResult>;
+  /** Marks variants so the checkout Function rejects codes for them, or clears the mark. Throws on failure. */
+  setCodeBlock(variantIds: string[], blocked: boolean): Promise<void>;
 }
 
 /** This worker no longer holds the shop lease; it must stop touching the shop's prices. */

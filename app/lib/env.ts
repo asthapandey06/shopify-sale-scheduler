@@ -97,11 +97,12 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
     }
   }
 
-  const scopes = (env.SCOPES ?? "write_products")
+  // write_discounts: the stacking warning reads discounts, and the "no codes" switch creates one automatic discount.
+  const scopes = (env.SCOPES ?? "write_products,write_discounts")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  const allowedScopes = new Set(["write_products"]);
+  const allowedScopes = new Set(["write_products", "write_discounts"]);
   for (const scope of scopes) {
     if (!allowedScopes.has(scope)) errors.push(`Scope "${scope}" is not needed by this app; remove it (least privilege)`);
   }

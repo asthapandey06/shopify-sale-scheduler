@@ -4,7 +4,7 @@ import { redirect } from "react-router";
 import styles from "./styles.module.css";
 
 export const meta: MetaFunction = () => [
-  { title: "PriceTide: Scheduled Sales for Shopify" },
+  { title: "SaleAhead for Shopify" },
   {
     name: "description",
     content: "Schedule sales on Shopify products or collections and restore the original prices when they end.",
@@ -29,7 +29,7 @@ export default function Landing() {
   return (
     <div className={styles.index}>
       <div className={styles.content}>
-        <h1 className={styles.heading}>PriceTide</h1>
+        <h1 className={styles.heading}>SaleAhead</h1>
         <p className={styles.text}>
           Schedule sales on products or collections that start and end on time, and put prices back the way they
           were when the sale is over.

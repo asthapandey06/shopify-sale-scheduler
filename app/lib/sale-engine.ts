@@ -80,8 +80,13 @@ function sameCompareAt(a: string | null, b: string | null): boolean {
   return a === null || b === null ? a === b : moneyEquals(a, b);
 }
 
+/** Readable text for `lastError` (shown to merchants) and logs. */
 function errorMessage(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
+  // The Shopify library throws a Response for some HTTP failures; stringified it reads "[object Response]".
+  if (error instanceof Response) {
+    return `Shopify request failed (HTTP ${`${error.status} ${error.statusText}`.trim()})`;
+  }
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "Unexpected error";
   return message.slice(0, 500);
 }
 
@@ -231,14 +236,14 @@ export function createSaleEngine(deps: EngineDeps) {
     return updated;
   }
 
-  /** The merchant paused PriceTide while this sale was starting: undo whatever was written. */
+  /** The merchant paused SaleAhead while this sale was starting: undo whatever was written. */
   async function rollBackForPause(sale: SaleRecord): Promise<void> {
     const rolledBack = await transition(sale, SALE_STATUS.ACTIVATING, {
       status: SALE_STATUS.REVERTING,
       endsAt: deps.now(),
       attempts: 0,
       nextAttemptAt: null,
-      lastError: "PriceTide was paused while this sale was starting, so its original prices are being restored.",
+      lastError: "SaleAhead was paused while this sale was starting, so its original prices are being restored.",
     });
     if (rolledBack) await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.paused_while_starting" });
   }
@@ -249,7 +254,7 @@ export function createSaleEngine(deps: EngineDeps) {
     if (sale.status === SALE_STATUS.SCHEDULED && sale.endsAt.getTime() <= now.getTime()) {
       const missed = await transition(sale, SALE_STATUS.SCHEDULED, {
         status: SALE_STATUS.FAILED,
-        lastError: "The sale window passed before it could start (PriceTide was paused, offline or unreachable).",
+        lastError: "The sale window passed before it could start (SaleAhead was paused, offline or unreachable).",
       });
       if (missed) await repo.audit({ shop: sale.shop, saleId: sale.id, action: "sale.missed" });
       return;
@@ -285,6 +290,13 @@ export function createSaleEngine(deps: EngineDeps) {
         ITEM_STATUS.APPLIED,
         ITEM_STATUS.FAILED,
       );
+
+      if (sale.blockCodes) {
+        // All applied items, not just this pass's, so a resumed activation marks everything.
+        const applied = await repo.listItems(sale.id, [ITEM_STATUS.APPLIED]);
+        await renew(sale.shop);
+        await gateway.setCodeBlock(applied.map((i) => i.variantId), true);
+      }
 
       // Paused while prices were being written: don't leave a sale running on a paused shop.
       if (await repo.isShopPaused(sale.shop)) {
@@ -340,6 +352,26 @@ export function createSaleEngine(deps: EngineDeps) {
         });
         logger.warn("Sale activation will retry", { shop: sale.shop, saleId: sale.id, error: message, attempts });
       }
+    }
+  }
+
+  /** Clears the "no codes" mark from this sale's variants. A failure keeps the revert retrying. */
+  async function allowCodesAgain(sale: SaleRecord, gateway: AdminGateway): Promise<void> {
+    const items = await repo.listItems(sale.id, [
+      ITEM_STATUS.PENDING,
+      ITEM_STATUS.APPLIED,
+      ITEM_STATUS.REVERTED,
+      ITEM_STATUS.CONFLICT,
+      ITEM_STATUS.FAILED,
+      ITEM_STATUS.SKIPPED,
+    ]);
+    // Variants skipped because another sale holds them keep that sale's mark.
+    const ids = items.filter((i) => i.message !== BUSY_SKIP_MESSAGE).map((i) => i.variantId);
+    const busy = await repo.findBusyVariants(sale.shop, sale.id, ids);
+    for (const part of chunk(ids.filter((id) => !busy.has(id)), batchSize)) {
+      const live = await gateway.getVariantPrices(part); // deleted variants would fail the whole write
+      await renew(sale.shop);
+      await gateway.setCodeBlock(part.filter((id) => live.has(id)), false);
     }
   }
 
@@ -442,6 +474,7 @@ export function createSaleEngine(deps: EngineDeps) {
       if (stillApplied > 0) {
         throw new Error(`${stillApplied} variant(s) could not be restored yet`);
       }
+      if (sale.blockCodes) await allowCodesAgain(sale, gateway);
 
       await renew(sale.shop);
       const completed = await transition(sale, SALE_STATUS.REVERTING, {

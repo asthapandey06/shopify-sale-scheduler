@@ -1,4 +1,4 @@
-# Deploying PriceTide
+# Deploying SaleAhead
 
 Two supported setups: **Option A**, an Oracle Cloud VM with Docker, Caddy and Neon (sections 0 onwards), or
 **Option B**, Google Cloud Run with Cloud Scheduler (last section).
@@ -25,7 +25,7 @@ Operations and incidents: `RUNBOOK.md`.
 - An Oracle Cloud account, a Neon account, and your Shopify Partner account.
 - **A separate development app.** `shopify.app.toml` has `automatically_update_urls_on_dev = true`: if you run
   `npm run dev` against the production app, the CLI repoints the live app at your dev tunnel. In the Partner
-  Dashboard create a second app ("PriceTide (dev)"), then on your dev machine:
+  Dashboard create a second app ("SaleAhead (dev)"), then on your dev machine:
   ```bash
   npm run config:link        # link to the dev app; save as shopify.app.dev.toml
   npm run config:use shopify.app.dev.toml
@@ -96,7 +96,7 @@ NODE_ENV=production
 SHOPIFY_API_KEY=<Partner Dashboard › production app › Client ID>
 SHOPIFY_API_SECRET=<Partner Dashboard › Client secret>
 SHOPIFY_APP_URL=https://app.pricetide.example
-SCOPES=write_products
+SCOPES=write_products,write_discounts
 DATABASE_URL=<Neon pooled URL>?sslmode=require&connect_timeout=15
 DIRECT_URL=<Neon direct URL>?sslmode=require
 TOKEN_ENCRYPTION_KEYS=k1:<generate, see below>
@@ -122,7 +122,7 @@ boot and refuses to start with a list of every problem.
 ```bash
 cd /opt/pricetide/deploy
 docker compose --env-file ../.env.production -f compose.prod.yaml up -d
-docker compose --env-file ../.env.production -f compose.prod.yaml logs -f app     # migrations, then "PriceTide scheduler started"
+docker compose --env-file ../.env.production -f compose.prod.yaml logs -f app     # migrations, then "SaleAhead scheduler started"
 ```
 
 On start the app container runs `prisma migrate deploy` over `DIRECT_URL`, then serves on port 3000. Caddy

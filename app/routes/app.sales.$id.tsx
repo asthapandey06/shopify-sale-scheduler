@@ -53,6 +53,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       discount: describeDiscount(sale.discountType, sale.discountValue, currencyCode),
       rounding: ROUNDING_LABEL[sale.rounding] ?? sale.rounding,
       targetType: sale.targetType,
+      blockCodes: sale.blockCodes,
       targets: sale.targets,
       startsAt: sale.startsAt.toISOString(),
       endsAt: sale.endsAt.toISOString(),
@@ -228,6 +229,7 @@ export default function SaleDetail() {
           <s-text>
             Starts <LocalTime iso={sale.startsAt} /> · Ends <LocalTime iso={sale.endsAt} />
           </s-text>
+          <s-text color="subdued">Discount codes on sale products: {sale.blockCodes ? "Off" : "On"}</s-text>
           <s-text color="subdued">
             {sale.targetType === "PRODUCTS" ? "Products" : "Collections"}:{" "}
             {sale.targets.slice(0, 5).map((t) => t.title).join(", ")}

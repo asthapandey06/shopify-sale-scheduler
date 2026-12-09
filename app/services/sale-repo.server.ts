@@ -46,6 +46,7 @@ export function toSaleRecord(row: SaleRow): SaleRecord {
     targets: parseTargets(row.targets),
     startsAt: row.startsAt,
     endsAt: row.endsAt,
+    blockCodes: row.blockCodes,
     currencyCode: row.currencyCode,
     attempts: row.attempts,
     nextAttemptAt: row.nextAttemptAt,

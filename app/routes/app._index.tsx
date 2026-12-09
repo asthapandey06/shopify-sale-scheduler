@@ -60,7 +60,7 @@ export default function SalesIndex() {
       </s-button>
 
       {paused && (
-        <s-banner tone="info" heading="PriceTide is paused">
+        <s-banner tone="info" heading="SaleAhead is paused">
           <s-paragraph>
             {running > 0
               ? "Scheduled sales are on hold. Running sales are ending and their prices are being restored."
