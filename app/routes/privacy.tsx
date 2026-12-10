@@ -29,7 +29,14 @@ const s = {
   h3: { fontSize: 16, marginTop: 20 },
   scroll: { overflowX: "auto" as const },
   table: { borderCollapse: "collapse" as const, width: "100%", fontSize: 14 },
-  cell: { border: "1px solid #dcdcdc", padding: "8px 10px", textAlign: "left" as const, verticalAlign: "top" as const },
+  // overflowWrap: long names like customers/data_request would otherwise widen the table past a phone screen.
+  cell: {
+    border: "1px solid #dcdcdc",
+    padding: "8px 10px",
+    textAlign: "left" as const,
+    verticalAlign: "top" as const,
+    overflowWrap: "anywhere" as const,
+  },
 };
 
 function Table({ head, rows }: { head: string[]; rows: string[][] }) {
