@@ -21,6 +21,7 @@ import {
 import { kickScheduler } from "../services/scheduler.server";
 import { toErrorResponse } from "../services/http.server";
 import { refreshDevStoreFlag } from "../services/shop-plan.server";
+import { trialDaysFor } from "../services/trial.server";
 import { formatMoney } from "../components/ui";
 import { logger } from "../lib/logger";
 
@@ -40,7 +41,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     plan: {
       name: PLAN,
       price: formatMoney(config.billing.amount.toFixed(2), config.billing.currencyCode),
-      trialDays: config.billing.trialDays,
+      trialDays: await trialDaysFor(session.shop),
     },
   };
 };
@@ -49,9 +50,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
  * Starts the plan approval: throws a redirect to Shopify's approval page on success. The library's own
  * "Error while billing the store" hides Shopify's reason in `errorData`, so log that for diagnosis.
  */
-async function requestPlan(billing: { request: (options: { plan: string; isTest: boolean }) => Promise<unknown> }, shop: string, isTest: boolean) {
+async function requestPlan(
+  billing: { request: (options: { plan: string; isTest: boolean; trialDays: number }) => Promise<unknown> },
+  shop: string,
+  isTest: boolean,
+) {
   try {
-    await billing.request({ plan: PLAN, isTest });
+    // Only the trial days this shop has left: a reinstall doesn't restart the trial (QA N4).
+    await billing.request({ plan: PLAN, isTest, trialDays: await trialDaysFor(shop) });
   } catch (error) {
     if (error instanceof Response) throw error;
     const errorData = (error as { errorData?: unknown }).errorData;

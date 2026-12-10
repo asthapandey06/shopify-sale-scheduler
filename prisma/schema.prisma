@@ -106,6 +106,15 @@ model SaleItem {
   @@index([shop, variantId, status])
 }
 
+// Remembers that a shop already had its free trial, so reinstalling doesn't restart it.
+// Deliberately kept through shop/redact: it holds no store data, only an HMAC of the shop domain
+// (app/lib/trial.ts) and the trial start date. Has no `shop` column on purpose.
+model TrialUsage {
+  shopHash       String   @id
+  trialStartedAt DateTime
+  createdAt      DateTime @default(now())
+}
+
 model AuditLog {
   id        String   @id @default(cuid())
   shop      String

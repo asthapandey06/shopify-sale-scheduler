@@ -364,3 +364,27 @@ test("findDueSales: a paused shop's scheduled sale is held only while its window
   const afterEnd = new Date(sale.endsAt.getTime() + 60_000);
   assert.ok((await repo.findDueSales(afterEnd, 100)).some((s) => s.id === ids.SCHEDULED), "window passed: due (marked missed)");
 });
+
+// Regression (QA N4): reinstalling restarted the free trial. The trial record is create-only and
+// survives shop/redact, so a returning shop is offered only the days it has left.
+test("trial record: create-only, survives shop/redact, returning shop gets the days left", async () => {
+  const trial = await import("../../app/services/trial.server.ts");
+  const { shopFingerprint } = await import("../../app/lib/trial.ts");
+  const hash = shopFingerprint(SHOP, process.env.SHOPIFY_API_SECRET!);
+  const day = 24 * 60 * 60 * 1000;
+  const started = new Date(Date.now() - 2 * day - 60_000);
+  try {
+    assert.equal(await trial.trialDaysFor(SHOP), 7, "a new shop gets the full trial");
+    await trial.recordTrialStart(SHOP, started);
+    await trial.recordTrialStart(SHOP, new Date()); // a later activation must not move the start
+    const row = await prisma.trialUsage.findUniqueOrThrow({ where: { shopHash: hash } });
+    assert.equal(row.trialStartedAt.getTime(), started.getTime());
+
+    await prisma.shop.create({ data: { shop: SHOP } });
+    await sales.purgeShopData(SHOP);
+    assert.equal(await prisma.trialUsage.count({ where: { shopHash: hash } }), 1, "kept through shop/redact");
+    assert.equal(await trial.trialDaysFor(SHOP), 5, "two used days are not given again");
+  } finally {
+    await prisma.trialUsage.deleteMany({ where: { shopHash: hash } });
+  }
+});

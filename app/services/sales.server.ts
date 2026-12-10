@@ -281,7 +281,10 @@ export async function redactShop(shop: string, isStillInstalled?: () => Promise<
   return true;
 }
 
-/** Deletes everything stored for a shop (shop/redact). */
+/**
+ * Deletes everything stored for a shop (shop/redact). TrialUsage is kept on purpose: it holds only an HMAC
+ * of the domain and a date, so a reinstall doesn't restart the free trial (privacy policy, section 6).
+ */
 export async function purgeShopData(shop: string): Promise<void> {
   await prisma.$transaction([
     prisma.saleItem.deleteMany({ where: { shop } }),
