@@ -17,6 +17,7 @@ import { fetchShopCurrency } from "../services/shopify-gateway.server";
 import { capList } from "../lib/paging";
 import { buildSummaryTiles } from "../lib/sales-summary";
 import { LocalTime, StatusBadge, describeDiscount } from "../components/ui";
+import { shortenName } from "../lib/format";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, billing, redirect, admin } = await authenticate.admin(request);
@@ -162,7 +163,11 @@ export default function SalesIndex() {
               {sales.map((sale) => (
                 <s-table-row key={sale.id}>
                   <s-table-cell>
-                    <s-link href={`/app/sales/${sale.id}`}>{sale.name}</s-link>
+                    <span title={sale.name}>
+                      <s-link href={`/app/sales/${sale.id}`} accessibilityLabel={sale.name}>
+                        {shortenName(sale.name)}
+                      </s-link>
+                    </span>
                     <s-text color="subdued">
                       {" "}
                       · {sale.targets} {sale.targetType === "PRODUCTS" ? "product" : "collection"}
@@ -174,10 +179,14 @@ export default function SalesIndex() {
                   </s-table-cell>
                   <s-table-cell>{sale.discount}</s-table-cell>
                   <s-table-cell>
-                    <LocalTime iso={sale.startsAt} />
+                    <span style={{ whiteSpace: "nowrap" }}>
+                      <LocalTime iso={sale.startsAt} />
+                    </span>
                   </s-table-cell>
                   <s-table-cell>
-                    <LocalTime iso={sale.endsAt} />
+                    <span style={{ whiteSpace: "nowrap" }}>
+                      <LocalTime iso={sale.endsAt} />
+                    </span>
                   </s-table-cell>
                 </s-table-row>
               ))}

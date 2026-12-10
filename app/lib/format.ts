@@ -21,3 +21,13 @@ export function formatPercent(percent: number): string {
 export function describeDiscount(discountType: string, discountValue: string, currencyCode: string | null): string {
   return discountType === "PERCENTAGE" ? `${discountValue}% off` : `${formatMoney(discountValue, currencyCode)} off`;
 }
+
+/** The longest sale name the sales table shows in full; longer names end in "…" (the full name is in a tooltip). */
+export const TABLE_NAME_MAX = 40;
+
+/** Cuts a name to at most `max` characters, ending in "…" when cut. Counts code points so emoji are not split. */
+export function shortenName(name: string, max = TABLE_NAME_MAX): string {
+  const chars = Array.from(name);
+  if (chars.length <= max) return name;
+  return chars.slice(0, max - 1).join("").trimEnd() + "…";
+}
