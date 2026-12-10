@@ -10,6 +10,7 @@ import { parseDecimal } from "../lib/money";
 import { logger } from "../lib/logger";
 import { checkSale, previewPrices } from "../lib/shopper-view";
 import { groupStacked, type StackedDiscount } from "../lib/stacking";
+import { revealWarning } from "../lib/reveal";
 import { createDiscountReader } from "../services/discount-reader.server";
 import { ensureCodeBlockDiscount } from "../services/code-block.server";
 import { LIMITS, discountValueError, parseSaleInput, readJsonBody, type TargetType } from "../lib/validation";
@@ -376,11 +377,14 @@ export default function NewSale() {
     }
   }, [actionData, shopify]);
 
-  // The primary button is far from the banner on small screens: bring the warning into view.
+  // The banner sits above the fold while the button stays in the title bar, so pressing
+  // Schedule sale could look like nothing happened: toast, then scroll to and focus the banner.
   useEffect(() => {
     if (!actionData || !("review" in actionData)) return;
-    requestAnimationFrame(() => document.querySelector("[data-shopper-warning]")?.scrollIntoView({ behavior: "smooth", block: "center" }));
-  }, [actionData]);
+    requestAnimationFrame(() =>
+      revealWarning(document.querySelector<HTMLElement>("[data-shopper-warning]"), (message) => shopify.toast.show(message)),
+    );
+  }, [actionData, shopify]);
 
   return (
     <s-page heading="Create sale">
@@ -397,7 +401,7 @@ export default function NewSale() {
       </SaveBar>
 
       {warning && (
-        <s-banner tone="warning" heading="Check this sale before scheduling" data-shopper-warning="true">
+        <s-banner tone="warning" heading="Check this sale before scheduling" data-shopper-warning="true" {...{ tabIndex: -1 }}>
           <s-stack gap="base">
             {warning.stacking && (
               <>
