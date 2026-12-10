@@ -3,7 +3,6 @@ import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
-import { config } from "../config.server";
 import { shouldRedirectToPlan } from "../lib/billing-gate";
 import { ITEM_STATUS } from "../lib/sale-types";
 import {
@@ -13,6 +12,7 @@ import {
   SALES_LIST_LIMIT,
 } from "../services/sales.server";
 import { checkPlan } from "../services/plan-check.server";
+import { trialDaysFor } from "../services/trial.server";
 import { fetchShopCurrency } from "../services/shopify-gateway.server";
 import { capList } from "../lib/paging";
 import { LocalTime, StatusBadge, describeDiscount } from "../components/ui";
@@ -40,7 +40,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     running,
     moreSales,
     salesLimit: SALES_LIST_LIMIT,
-    trialDays: config.billing.trialDays,
+    trialDays: check.hasActivePayment ? 0 : await trialDaysFor(shop),
     sales: sales.map((s) => ({
       id: s.id,
       name: s.name,

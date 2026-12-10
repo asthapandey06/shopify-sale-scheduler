@@ -10,6 +10,8 @@ import { parseDecimal } from "../lib/money";
 import { logger } from "../lib/logger";
 import { checkSale, previewPrices } from "../lib/shopper-view";
 import { groupStacked, type StackedDiscount } from "../lib/stacking";
+import { revealWarning } from "../lib/reveal";
+import { startDelayNote } from "../lib/timing-copy";
 import { createDiscountReader } from "../services/discount-reader.server";
 import { ensureCodeBlockDiscount } from "../services/code-block.server";
 import { LIMITS, discountValueError, parseSaleInput, readJsonBody, type TargetType } from "../lib/validation";
@@ -31,8 +33,8 @@ async function requirePlan(request: Request, options: { fresh?: boolean } = {}) 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, session } = await requirePlan(request);
   // null when the lookup fails: the page says so, instead of showing prices in a currency it guessed.
-  // `checkedEveryMinute`: with the background timer off, a worker checks about once a minute, so a start isn't instant.
-  return { currencyCode: await fetchShopCurrency(admin, session.shop), checkedEveryMinute: !config.schedulerEnabled };
+  // `startNote`: with the background timer off, a later worker run starts the sale, so a start isn't instant.
+  return { currencyCode: await fetchShopCurrency(admin, session.shop), startNote: startDelayNote(config.schedulerEnabled) };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -206,7 +208,7 @@ const inputStyle = {
 const inputErrorStyle = { ...inputStyle, border: "1px solid var(--s-color-border-critical, #e51c00)" };
 
 export default function NewSale() {
-  const { currencyCode, checkedEveryMinute } = useLoaderData<typeof loader>();
+  const { currencyCode, startNote } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const errors: Record<string, string> = (actionData && "errors" in actionData && actionData.errors) || {};
   const submit = useSubmit();
@@ -376,11 +378,14 @@ export default function NewSale() {
     }
   }, [actionData, shopify]);
 
-  // The primary button is far from the banner on small screens: bring the warning into view.
+  // The banner sits above the fold while the button stays in the title bar, so pressing
+  // Schedule sale could look like nothing happened: toast, then scroll to and focus the banner.
   useEffect(() => {
     if (!actionData || !("review" in actionData)) return;
-    requestAnimationFrame(() => document.querySelector("[data-shopper-warning]")?.scrollIntoView({ behavior: "smooth", block: "center" }));
-  }, [actionData]);
+    requestAnimationFrame(() =>
+      revealWarning(document.querySelector<HTMLElement>("[data-shopper-warning]"), (message) => shopify.toast.show(message)),
+    );
+  }, [actionData, shopify]);
 
   return (
     <s-page heading="Create sale">
@@ -397,7 +402,7 @@ export default function NewSale() {
       </SaveBar>
 
       {warning && (
-        <s-banner tone="warning" heading="Check this sale before scheduling" data-shopper-warning="true">
+        <s-banner tone="warning" heading="Check this sale before scheduling" data-shopper-warning="true" {...{ tabIndex: -1 }}>
           <s-stack gap="base">
             {warning.stacking && (
               <>
@@ -671,9 +676,7 @@ export default function NewSale() {
             }}
           ></s-checkbox>
 
-          {checkedEveryMinute && (
-            <s-text color="subdued">A sale starts within about a minute of its start time.</s-text>
-          )}
+          {startNote && <s-text color="subdued">{startNote}</s-text>}
 
           {!startNow && (
             <label>

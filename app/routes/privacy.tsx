@@ -29,7 +29,14 @@ const s = {
   h3: { fontSize: 16, marginTop: 20 },
   scroll: { overflowX: "auto" as const },
   table: { borderCollapse: "collapse" as const, width: "100%", fontSize: 14 },
-  cell: { border: "1px solid #dcdcdc", padding: "8px 10px", textAlign: "left" as const, verticalAlign: "top" as const },
+  // overflowWrap: long names like customers/data_request would otherwise widen the table past a phone screen.
+  cell: {
+    border: "1px solid #dcdcdc",
+    padding: "8px 10px",
+    textAlign: "left" as const,
+    verticalAlign: "top" as const,
+    overflowWrap: "anywhere" as const,
+  },
 };
 
 function Table({ head, rows }: { head: string[]; rows: string[][] }) {
@@ -77,7 +84,7 @@ export default function Privacy() {
   return (
     <main style={s.main}>
       <h1>Privacy policy — SaleAhead</h1>
-      <p>Last updated: December 8, 2026</p>
+      <p>Last updated: December 10, 2026</p>
       <p>
         SaleAhead (“the app”) is a Shopify app that schedules sales: it lowers product prices at a start time and
         restores them at an end time. It is provided by {ownerName} (“we”, “us”). This policy explains what information
@@ -92,7 +99,10 @@ export default function Privacy() {
           </li>
           <li>We store your store’s domain, the access Shopify grants us, your sales and the prices needed to restore them.</li>
           <li>We do not sell your information, use it for advertising, or use analytics or tracking tools.</li>
-          <li>When Shopify asks us to erase an uninstalled store, we delete the store’s records from our database.</li>
+          <li>
+            When Shopify asks us to erase an uninstalled store, we delete the store’s records from our database. We keep
+            only a one-way fingerprint of the store’s domain and the date its free trial started, so the trial is given once.
+          </li>
         </ul>
       </Section>
 
@@ -119,6 +129,10 @@ export default function Privacy() {
           <li>Whether each sale allows discount codes. While a sale that doesn’t is running, we add a yes/no marker to its variants in your store.</li>
           <li>An activity log of actions on your store’s sales and app settings, with the time, and error messages when something fails.</li>
           <li>App status such as install and uninstall times, and whether you have paused the app.</li>
+          <li>
+            When your plan first becomes active: the date your free trial started, stored with a one-way fingerprint (a
+            keyed hash) of your store’s domain instead of the domain itself.
+          </li>
         </ul>
 
         <h3 style={s.h3}>Collected automatically</h3>
@@ -146,6 +160,7 @@ export default function Privacy() {
           rows={[
             ["Install and sign you in, change prices when a sale starts, restore them when it ends, show sale status.", "Performing our contract with you."],
             ["Manage your subscription through Shopify Billing.", "Performing our contract with you."],
+            ["Give each store its free trial once, even if the app is reinstalled.", "Our legitimate interest in preventing abuse of the free trial."],
             ["Answer support requests and tell you about problems affecting your sales.", "Performing our contract; our legitimate interest in supporting users."],
             ["Keep logs, prevent abuse, diagnose errors and improve reliability.", "Our legitimate interest in a secure, working service."],
             ["Respond to Shopify’s data requests and meet legal duties.", "Legal obligation."],
@@ -188,6 +203,7 @@ export default function Privacy() {
             ["Access tokens", "You uninstall the app."],
             ["Sales, price records and activity log", "You delete them, or the store is erased after uninstall."],
             ["Store record and plan status", "The store is erased after uninstall."],
+            ["Free-trial record (fingerprint and start date)", "As long as we offer the app. It is not erased after uninstall, so a reinstall doesn’t restart the trial."],
             ["Server logs", "Removed on our hosting provider’s log schedule, normally within 30 days."],
             ["Support messages", "As long as needed to handle your request and keep a record of it."],
           ]}
@@ -195,7 +211,7 @@ export default function Privacy() {
         <p>
           When you uninstall, we delete your access tokens, cancel scheduled sales and can no longer change your prices,
           so end running sales first. Shopify asks us to erase your store 48 hours after uninstall, and we then delete
-          your store’s records from our database; if that request never arrives, we delete them 30 days after uninstall.
+          your store’s records from our database, except the free-trial record above; if that request never arrives, we delete them 30 days after uninstall.
           Entries in server logs expire separately, as above. Deleted data can’t be recovered.
         </p>
         <p>

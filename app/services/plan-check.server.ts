@@ -2,6 +2,7 @@ import { authenticate } from "../shopify.server";
 import { PLAN } from "../config.server";
 import { createTtlCache } from "../lib/ttl-cache";
 import { isTestBillingShop, setBillingStatus } from "./sales.server";
+import { noteTrialStart } from "./trial.server";
 
 type AdminBilling = Awaited<ReturnType<typeof authenticate.admin>>["billing"];
 type PlanCheck = Awaited<ReturnType<AdminBilling["check"]>>;
@@ -38,6 +39,7 @@ export async function checkPlan(
     if (generation === generationOf(shop)) {
       await setBillingStatus(shop, check.hasActivePayment, check.appSubscriptions[0]?.name ?? null);
     }
+    if (check.hasActivePayment) await noteTrialStart(shop);
     return check;
   });
 }
