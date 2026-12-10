@@ -6,7 +6,7 @@ import prisma from "../db.server";
 import { shouldRedirectToPlan } from "../lib/billing-gate";
 import { ITEM_STATUS } from "../lib/sale-types";
 import {
-  countRunningSales,
+  getSalesSummary,
   isShopPaused,
   listSales,
   SALES_LIST_LIMIT,
@@ -15,6 +15,7 @@ import { checkPlan } from "../services/plan-check.server";
 import { trialDaysFor } from "../services/trial.server";
 import { fetchShopCurrency } from "../services/shopify-gateway.server";
 import { capList } from "../lib/paging";
+import { buildSummaryTiles } from "../lib/sales-summary";
 import { LocalTime, StatusBadge, describeDiscount } from "../components/ui";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -29,7 +30,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const changedPrices = check.hasActivePayment || paused ? 0 : await prisma.saleItem.count({ where: { shop, status: ITEM_STATUS.APPLIED } });
   if (shouldRedirectToPlan({ hasActivePayment: check.hasActivePayment, paused, changedPrices })) throw redirect("/app/billing");
 
-  const [allSales, running] = await Promise.all([listSales(shop), countRunningSales(shop)]);
+  const [allSales, summary] = await Promise.all([listSales(shop), getSalesSummary(shop)]);
+  const running = summary.running;
   const { items: sales, more: moreSales } = capList(allSales, SALES_LIST_LIMIT);
   // A sale has no currency until it is first snapshotted; scheduled ones show the shop's.
   const shopCurrency = sales.some((s) => !s.currencyCode) ? await fetchShopCurrency(admin, shop) : null;
@@ -38,6 +40,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     hasPlan: check.hasActivePayment,
     paused,
     running,
+    // No strip for a shop without sales: the empty state below explains how to start.
+    summaryTiles: allSales.length > 0 ? buildSummaryTiles(summary, { paused }) : [],
     moreSales,
     salesLimit: SALES_LIST_LIMIT,
     trialDays: check.hasActivePayment ? 0 : await trialDaysFor(shop),
@@ -56,7 +60,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 };
 
 export default function SalesIndex() {
-  const { sales, moreSales, salesLimit, hasPlan, paused, running, trialDays } = useLoaderData<typeof loader>();
+  const { sales, moreSales, salesLimit, hasPlan, paused, running, summaryTiles, trialDays } =
+    useLoaderData<typeof loader>();
 
   return (
     <s-page heading="Scheduled sales">
@@ -97,6 +102,37 @@ export default function SalesIndex() {
             no longer lets the app change your prices.
           </s-paragraph>
         </s-banner>
+      )}
+
+      {summaryTiles.length > 0 && (
+        <s-section accessibilityLabel="Sales summary">
+          <s-query-container>
+            <s-grid gridTemplateColumns="@container (inline-size > 640px) 1fr 1fr 1fr 1fr, 1fr" gap="base">
+              {summaryTiles.map((tile) => (
+                <s-grid-item key={tile.key}>
+                  <s-box padding="base" border="base" borderRadius="base" background="base">
+                    <s-stack gap="small-200">
+                      <s-stack direction="inline" gap="small-200" alignItems="center">
+                        <s-text color="subdued">{tile.heading}</s-text>
+                        {tile.badge && <s-badge tone={tile.badge.tone}>{tile.badge.text}</s-badge>}
+                      </s-stack>
+                      <s-heading>{tile.value}</s-heading>
+                      {tile.detail.kind === "time" ? (
+                        <s-text color="subdued">
+                          {tile.detail.label} <LocalTime iso={tile.detail.iso} />
+                        </s-text>
+                      ) : tile.detail.kind === "link" ? (
+                        <s-link href={tile.detail.href}>{tile.detail.text}</s-link>
+                      ) : (
+                        <s-text color="subdued">{tile.detail.text}</s-text>
+                      )}
+                    </s-stack>
+                  </s-box>
+                </s-grid-item>
+              ))}
+            </s-grid>
+          </s-query-container>
+        </s-section>
       )}
 
       {sales.length === 0 ? (

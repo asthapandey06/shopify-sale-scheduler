@@ -11,6 +11,7 @@ import {
   type ItemStatus,
 } from "../lib/sale-types";
 import type { SaleInput } from "../lib/validation";
+import type { SalesSummaryData } from "../lib/sales-summary";
 import { toSaleRecord } from "./sale-repo.server";
 
 /** All functions here take the shop from the verified session, never from client input. */
@@ -159,6 +160,54 @@ export async function countRunningSales(shop: string): Promise<number> {
   return prisma.sale.count({
     where: { shop, status: { in: [SALE_STATUS.ACTIVATING, SALE_STATUS.ACTIVE, SALE_STATUS.REVERTING] } },
   });
+}
+
+/**
+ * Counts for the status strip on the Sales page, all scoped to the shop and run in parallel. Not taken from
+ * the capped sales list, so they stay right for shops with many sales. Errors propagate to the loader's
+ * error boundary: a broken query must not show as "0".
+ */
+export async function getSalesSummary(shop: string): Promise<SalesSummaryData> {
+  // FAILED with prices still changed (needs Restore), or the merchant edited a price during the sale.
+  const needsAttention = {
+    shop,
+    OR: [
+      { status: SALE_STATUS.FAILED, items: { some: { status: ITEM_STATUS.APPLIED } } },
+      { items: { some: { status: ITEM_STATUS.CONFLICT } } },
+    ],
+  };
+  const [byStatus, nextEnd, nextStart, attention, firstAttention, variantsOnSale] = await Promise.all([
+    prisma.sale.groupBy({
+      by: ["status"],
+      where: { shop, status: { in: OPEN_STATUSES } },
+      _count: { _all: true },
+    }),
+    prisma.sale.findFirst({
+      where: { shop, status: SALE_STATUS.ACTIVE },
+      orderBy: { endsAt: "asc" },
+      select: { endsAt: true },
+    }),
+    prisma.sale.findFirst({
+      where: { shop, status: SALE_STATUS.SCHEDULED },
+      orderBy: { startsAt: "asc" },
+      select: { startsAt: true },
+    }),
+    prisma.sale.count({ where: needsAttention }),
+    prisma.sale.findFirst({ where: needsAttention, orderBy: { startsAt: "desc" }, select: { id: true, name: true } }),
+    // No stacking (a variant is APPLIED in at most one sale), so this is the number of distinct variants.
+    prisma.saleItem.count({ where: { shop, status: ITEM_STATUS.APPLIED } }),
+  ]);
+  const countOf = (statuses: readonly string[]) =>
+    byStatus.filter((row) => statuses.includes(row.status)).reduce((sum, row) => sum + row._count._all, 0);
+  return {
+    running: countOf(LIVE_STATUSES),
+    nextEndsAt: nextEnd?.endsAt.toISOString() ?? null,
+    scheduled: countOf([SALE_STATUS.SCHEDULED]),
+    nextStartsAt: nextStart?.startsAt.toISOString() ?? null,
+    attention,
+    firstAttention,
+    variantsOnSale,
+  };
 }
 
 export async function audit(shop: string, saleId: string | null, action: string, detail?: Record<string, unknown>) {
