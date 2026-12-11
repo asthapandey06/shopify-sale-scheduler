@@ -3,6 +3,7 @@ import type { ChangeEvent, CSSProperties } from "react";
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { redirect } from "react-router";
 
+import { installUrl, topLevelShop } from "../../lib/install-redirect";
 import styles from "./styles.module.css";
 
 export const meta: MetaFunction = () => [
@@ -20,6 +21,16 @@ export const meta: MetaFunction = () => [
  */
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const url = new URL(request.url);
+  // A store that hasn't installed the app yet goes straight to Shopify's install (grant) screen.
+  const shop = topLevelShop(url.searchParams);
+  if (shop) {
+    // Imported here so the landing page still renders (and previews) without the server config.
+    const { sessionStorage } = await import("../../shopify.server");
+    const { config } = await import("../../config.server");
+    if ((await sessionStorage.findSessionsByShop(shop)).length === 0) {
+      throw redirect(installUrl(shop, config.apiKey));
+    }
+  }
   // Shopify opens the app with `shop` (and, when embedded, `host`); either means "show the app", not the landing page.
   if (url.searchParams.get("shop") || url.searchParams.get("host")) {
     throw redirect(`/app?${url.searchParams.toString()}`);
