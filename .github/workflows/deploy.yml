@@ -1,0 +1,100 @@
+name: Deploy
+
+# Builds the Docker image on GitHub (with layer cache), pushes it to Artifact Registry and deploys it to
+# Cloud Run. Setup (one time, by the owner): deploy/github-actions-setup.md. Flow and rollback: DEPLOY.md.
+#
+# Required repository variables (Settings > Secrets and variables > Actions > Variables; none are secrets):
+#   GCP_PROJECT_ID, GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_DEPLOY_SERVICE_ACCOUNT
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Two deploys never overlap. A second one waits; it does not cancel a deploy that is already running.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  REGION: us-central1
+  SERVICE: pricetide
+  AR_REPO: saleahead
+
+jobs:
+  # Same checks as every push (typecheck, tests, lint, build, DB tests, Docker build).
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  # Runs in parallel with the checks. A pushed image that never gets deployed is harmless.
+  build:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - name: Check configuration
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          WIF: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          DEPLOY_SA: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+        run: |
+          for v in GCP_PROJECT_ID WIF DEPLOY_SA; do
+            [ -n "${!v}" ] || { echo "::error::Repository variable for $v is not set. See deploy/github-actions-setup.md."; exit 1; }
+          done
+      - id: meta
+        run: echo "image=${REGION}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${AR_REPO}/app:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      - name: Docker login to Artifact Registry
+        # Short-lived token from the federated identity; nothing is stored.
+        run: gcloud auth print-access-token | docker login -u oauth2accesstoken --password-stdin "${REGION}-docker.pkg.dev"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.image }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+
+  deploy:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - name: Deploy the image to Cloud Run
+        # Only the image (and a label) change. Env vars, secrets, memory, scaling and the rest of the service
+        # settings carry over from the current revision, so --set-env-vars / --set-secrets are never passed here.
+        # Migrations run when the container starts (npm run docker-start); if they fail the new revision never
+        # becomes ready and Cloud Run keeps serving the old one.
+        run: |
+          gcloud run deploy "$SERVICE" \
+            --project "${{ vars.GCP_PROJECT_ID }}" \
+            --region "$REGION" \
+            --image "${{ needs.build.outputs.image }}" \
+            --update-labels "commit-sha=${GITHUB_SHA}"
+      - name: Smoke test
+        run: |
+          URL="$(gcloud run services describe "$SERVICE" --project "${{ vars.GCP_PROJECT_ID }}" --region "$REGION" --format 'value(status.url)')"
+          # /healthz is answered by Google's front end on run.app, so check a public page.
+          curl -fsS --retry 5 --retry-delay 5 --retry-all-errors --max-time 30 "${URL}/privacy" > /dev/null
+          echo "OK ${URL}/privacy, commit ${GITHUB_SHA}"

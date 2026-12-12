@@ -292,3 +292,44 @@ Neon plan. Cloud Run, Cloud Scheduler and Secret Manager stay within their free 
 
 Logs: `gcloud run services logs read pricetide --region us-central1 --limit 100`.
 Rollback: `gcloud run services update-traffic pricetide --region us-central1 --to-revisions <REVISION>=100`.
+
+### Automatic deploys from GitHub Actions (faster)
+
+After the one-time setup in `deploy/github-actions-setup.md`, a merge to `main` deploys by itself. Image builds
+happen on GitHub with a layer cache instead of Cloud Build from scratch, and Cloud Run just receives the
+finished image.
+
+```
+push to main ─┬─ check  (same as CI: typecheck, tests, lint, DB tests)  ─┐
+              └─ build  (Buildx + cache, push :<commit> to Artifact Registry) ─┴─ deploy (gcloud run deploy --image)
+                                                                                    └─ smoke test: GET /privacy
+```
+
+- Only the image and a `commit-sha` label change. Env vars, secrets, memory and scaling stay as they are on the
+  service, so this does not replace `bash deploy/gcp-cloud-run.sh` for the first install or for changing settings.
+- Migrations still run when the new container starts. If they fail, the new revision never becomes ready and
+  Cloud Run keeps serving the old one; fix forward and merge again.
+- Two deploys never overlap (concurrency group); a second one waits.
+- You still run `npm run deploy` yourself when `shopify.app.toml` or the checkout Function extension changes.
+
+**Which commit is live:**
+
+```bash
+gcloud run services describe pricetide --region us-central1 --format='value(metadata.labels.commit-sha)'
+```
+(Deploys made with the script have no label, so it prints nothing; then check the image in
+`gcloud run revisions list --service pricetide --region us-central1`.)
+
+**Roll back** (seconds, no rebuild; use this first):
+
+```bash
+gcloud run revisions list --service pricetide --region us-central1          # find the previous good revision
+gcloud run services update-traffic pricetide --region us-central1 --to-revisions <REVISION>=100
+```
+Then revert the bad commit on `main`, otherwise the next merge deploys it again. To redeploy an older image by
+commit instead: `gcloud run deploy pricetide --region us-central1 --image us-central1-docker.pkg.dev/<PROJECT_ID>/saleahead/app:<full commit sha>`.
+Migrations only move forward, same caveat as section 10.
+
+**Manual fallback.** If GitHub or the workflow is down, deploy as before from Cloud Shell: `git pull`, then
+`bash deploy/gcp-cloud-run.sh`. It does not use any of the GitHub setup. Note that it sets the env vars again
+from what you type or pass, so it can be used at any time.
