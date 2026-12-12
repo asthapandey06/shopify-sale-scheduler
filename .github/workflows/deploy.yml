@@ -1,7 +1,7 @@
 name: Deploy
 
 # Builds the Docker image on GitHub (with layer cache), pushes it to Artifact Registry and deploys it to
-# Cloud Run. Setup (one time, by the owner): deploy/github-actions-setup.md. Flow and rollback: DEPLOY.md.
+# Cloud Run. Setup (one time, by the owner) is documented privately. Flow and rollback: DEPLOY.md.
 #
 # Required repository variables (Settings > Secrets and variables > Actions > Variables; none are secrets):
 #   GCP_PROJECT_ID, GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_DEPLOY_SERVICE_ACCOUNT
@@ -47,7 +47,7 @@ jobs:
           DEPLOY_SA: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
         run: |
           for v in GCP_PROJECT_ID WIF DEPLOY_SA; do
-            [ -n "${!v}" ] || { echo "::error::Repository variable for $v is not set. See deploy/github-actions-setup.md."; exit 1; }
+            [ -n "${!v}" ] || { echo "::error::Repository variable for $v is not set. Set it in the repository variables (owner setup notes)."; exit 1; }
           done
       - id: meta
         run: echo "image=${REGION}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${AR_REPO}/app:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"

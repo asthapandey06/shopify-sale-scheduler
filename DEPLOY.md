@@ -295,7 +295,7 @@ Rollback: `gcloud run services update-traffic pricetide --region us-central1 --t
 
 ### Automatic deploys from GitHub Actions (faster)
 
-After the one-time setup in `deploy/github-actions-setup.md`, a merge to `main` deploys by itself. Image builds
+After the one-time Google Cloud and GitHub setup (kept in the owner's private notes, not in this public repo), a merge to `main` deploys by itself. Image builds
 happen on GitHub with a layer cache instead of Cloud Build from scratch, and Cloud Run just receives the
 finished image.
 
