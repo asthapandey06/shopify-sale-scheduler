@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SaleAhead waitlist</title>
+<meta name="claude:search" content="A one-page landing site for SaleAhead, a Shopify app that schedules sales and puts each original price back when they end. Visitors see a price timeline, read how a sale runs from start to finish, and join an early-access waitlist with their email and store address. Deep green and mint design matching the app, like a product launch page.">
+<meta name="description" content="SaleAhead schedules Shopify sales and puts back each original price and compare-at price when they end. Join the early-access waitlist.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b3d33'/%3E%3Cpath d='M53.92 32.08A22 22 0 1 1 32.77 12.01' fill='none' stroke='%23fff' stroke-width='6'/%3E%3Ccircle cx='32' cy='34' r='4' fill='%23fff'/%3E%3Cpath d='M32 34L50 16' fill='none' stroke='%235fe3b0' stroke-width='6'/%3E%3Cpath d='M38 12H52V26' fill='none' stroke='%235fe3b0' stroke-width='6'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Palette and type copied from the SaleAhead app's own landing page (app/routes/_index/styles.module.css) */
+:root{color-scheme:light;
+--navy:#0b3d33;--navy-2:#115043;--ink:#07211b;--muted:#4a665d;
+--teal:#5fe3b0;--teal-dark:#0b7a55;--warm:#ff8a3d;--line:#d3e3dc;--soft:#f1f8f5;
+--on-muted:#bcd9ce;--on-faint:#a3c4b8}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#fff;color:var(--ink);font:16px/1.6 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;overflow-x:clip}
+h1,h2,h3{margin:0;font-weight:700;letter-spacing:-0.03em;line-height:1.08}
+h1{font-size:clamp(34px,4.6vw,53px)}
+h2{font-size:clamp(27px,3.2vw,38px)}
+h3{font-size:19px;letter-spacing:-0.01em}
+p{margin:0}
+a{color:inherit}
+:focus-visible{outline:3px solid var(--warm);outline-offset:3px}
+.wrap{max-width:1120px;margin:0 auto;padding:0 clamp(16px,4vw,24px)}
+/* hero band */
+.hero{background:var(--navy);color:#fff;padding-bottom:clamp(40px,6vw,72px)}
+header .wrap{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-top:20px;padding-bottom:20px}
+.brand{display:inline-flex;align-items:center;gap:10px;font-weight:700;font-size:18.5px;letter-spacing:-0.01em;text-decoration:none}
+.brand svg{width:28px;height:28px}
+.pill{font-size:14px;padding:6px 12px;border-radius:99px;border:1px solid rgba(255,255,255,.22);color:var(--on-muted)}
+.hero-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(28px,5vw,56px);align-items:center;padding-top:clamp(16px,3vw,32px)}
+.lead{font-size:19px;color:var(--on-muted);margin:20px 0 28px;max-width:34em}
+.row{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 22px;border-radius:8px;border:0;background:var(--teal);color:var(--ink);font:700 16px Inter,sans-serif;text-decoration:none;cursor:pointer}
+.btn:hover{background:#7debc0}
+.btn[disabled]{opacity:.6;cursor:wait}
+.hint{font-size:14px;color:var(--on-faint)}
+/* timeline card, same idea as the app's hero */
+.tl{background:var(--navy-2);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:clamp(18px,3vw,28px)}
+.readout{display:flex;justify-content:space-between;align-items:flex-end;gap:18px;flex-wrap:wrap}
+.big{font-size:clamp(52px,8vw,80px);line-height:1;font-weight:700;letter-spacing:-0.04em;color:var(--teal)}
+.big small{display:block;font-size:15px;font-weight:400;letter-spacing:0;color:var(--on-muted);margin-top:6px}
+.fields{display:flex;gap:28px;margin:0}
+.fields dt{font-size:13px;color:var(--on-faint)}
+.fields dd{margin:0;font-size:18px;font-weight:600}
+.chart{position:relative;height:120px;margin:18px 0 6px}
+.chart svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.chart .ghost{fill:none;stroke:rgba(255,255,255,.35);stroke-width:2;stroke-dasharray:2 6;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.chart .live{fill:none;stroke:var(--teal);stroke-width:4;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.chart span{position:absolute;font-size:13px;color:var(--on-faint)}
+.dot{position:absolute;left:50%;top:62.5%;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#fff;border:3px solid var(--teal);box-shadow:0 0 0 5px rgba(95,227,176,.28)}
+.bar{height:11px;border-radius:6px;background:linear-gradient(90deg,rgba(255,255,255,.22) 0 30%,var(--teal) 30% 70%,rgba(255,255,255,.22) 70%)}
+.stops{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px;font-size:14px;line-height:1.35;color:var(--on-muted)}
+.stops b{display:block;color:#fff}
+.stops div:nth-child(2){text-align:center}.stops div:nth-child(3){text-align:right}
+.note{margin-top:28px;padding-left:14px;border-left:3px solid var(--teal);color:#d6eadf;max-width:38em}
+/* sections */
+section{padding:clamp(52px,7vw,88px) 0}
+.alt{background:var(--soft)}
+.split{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:clamp(28px,5vw,64px);align-items:start}
+.text{color:var(--muted);margin-top:14px;font-size:17px}
+.rail{list-style:none;margin:0;padding:0 0 0 22px;border-left:3px solid var(--line)}
+.rail li{position:relative;padding:0 0 26px 6px}
+.rail li::before{content:"";position:absolute;left:-32px;top:4px;width:15px;height:15px;border-radius:50%;background:#fff;border:3px solid var(--teal-dark)}
+.rail li.edit::before{border-color:var(--warm)}
+.when{font-size:14px;font-weight:600;color:var(--teal-dark)}
+.rail li.edit .when{color:#c2560f}
+.rail p{color:var(--muted);margin-top:4px}
+.ledger{margin:0;display:grid;gap:14px}
+.ledger div{background:#fff;border:1px solid var(--line);border-radius:8px;padding:16px 18px}
+.ledger dt{font-weight:600}
+.ledger dd{margin:4px 0 0;color:var(--muted)}
+.who{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:32px}
+.who div{border-top:3px solid var(--teal-dark);padding-top:16px}
+.who p{color:var(--muted);margin-top:6px}
+/* waitlist band */
+#join{background:var(--navy);color:#fff}
+#join .text{color:var(--on-muted)}
+form{background:#fff;color:var(--ink);border-radius:10px;padding:clamp(20px,3vw,30px);display:grid;gap:16px}
+label{font-weight:600;font-size:15px;display:grid;gap:6px}
+label span{font-weight:400;color:var(--muted);font-size:14px}
+input{font:16px Inter,sans-serif;min-height:48px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--soft);color:var(--ink)}
+form .btn{background:var(--navy);color:#fff}
+form .btn:hover{background:var(--navy-2)}
+.msg{font-size:15px;min-height:1.5em}
+.msg.ok{color:var(--teal-dark);font-weight:600}.msg.err{color:#c2330f}
+.small{font-size:14px;color:var(--muted)}
+.faq{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 48px;margin-top:28px}
+.faq p{color:var(--muted);margin-top:6px}
+footer{padding:28px 0;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
+footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+@media(max-width:860px){.hero-grid,.split{grid-template-columns:minmax(0,1fr)}.who,.faq{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:no-preference){.btn{transition:background .15s}}
+</style>
+</head>
+<body>
+<section class="hero">
+  <header><div class="wrap">
+    <a class="brand" href="#top" aria-label="SaleAhead">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M53.92 32.08A22 22 0 1 1 32.77 12.01" fill="none" stroke="#ffffff" stroke-width="6"/><circle cx="32" cy="34" r="4" fill="#ffffff"/><path d="M32 34L50 16" fill="none" stroke="#5fe3b0" stroke-width="6"/><path d="M38 12H52V26" fill="none" stroke="#5fe3b0" stroke-width="6" stroke-miterlimit="10"/></svg>
+      SaleAhead
+    </a>
+    <span class="pill">Coming soon to the Shopify App Store</span>
+  </div></header>
+
+  <div class="wrap hero-grid" id="top">
+    <div>
+      <h1>Prices drop on schedule. Then they come back exactly.</h1>
+      <p class="lead">SaleAhead is a Shopify app. It lowers prices when your sale starts, and puts back each original price and compare-at price when it ends.</p>
+      <div class="row">
+        <a class="btn" href="#join">Join the waitlist</a>
+        <span class="hint">Free to join. One email when it launches.</span>
+      </div>
+    </div>
+    <div class="tl" role="img" aria-label="Example: a $100 price drops to $80 from Friday 9 AM to Sunday 11:59 PM, then goes back to $100">
+      <div class="readout">
+        <div class="big">$80.00<small>20% off, sale running</small></div>
+        <dl class="fields">
+          <div><dt>Price</dt><dd>$80.00</dd></div>
+          <div><dt>Compare-at price</dt><dd>$100.00</dd></div>
+        </dl>
+      </div>
+      <div class="chart">
+        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+          <path class="ghost" d="M0 25 H300 V62.5 H700 V25 H1000"/>
+          <path class="live" d="M0 25 H300 V62.5 H500"/>
+        </svg>
+        <span style="left:0;top:0">$100.00</span>
+        <span style="left:50%;top:calc(62.5% + 12px);transform:translateX(-50%)">$80.00</span>
+        <i class="dot"></i>
+      </div>
+      <div class="bar"></div>
+      <div class="stops">
+        <div><b>Before</b>$100.00</div>
+        <div><b>Fri 9:00 AM to Sun 11:59 PM</b>$80.00, was $100.00</div>
+        <div><b>After</b>$100.00 again</div>
+      </div>
+    </div>
+  </div>
+  <div class="wrap"><p class="note">SaleAhead is in Shopify App Store review now. It will install from Shopify and open inside your Shopify admin.</p></div>
+</section>
+
+<main>
+<section><div class="wrap split">
+  <div>
+    <h2>One sale, start to finish</h2>
+    <p class="text">Set it up once, and SaleAhead handles the start, the end and everything in between.</p>
+  </div>
+  <ol class="rail">
+    <li><span class="when">Thu 4:12 PM</span><h3>You schedule the sale</h3><p>Pick products or collections, a percentage or fixed discount, rounding to .99, .95 or whole numbers, and a start and end time in your own time zone.</p></li>
+    <li><span class="when">Fri 9:00 AM</span><h3>The sale starts</h3><p>Every original price and compare-at price is saved first. Then prices drop and the "was" price shows.</p></li>
+    <li class="edit"><span class="when">Sat 2:30 PM</span><h3>You change one price yourself</h3><p>SaleAhead notices the edit and leaves that price alone.</p></li>
+    <li><span class="when">Sun 11:59 PM</span><h3>The sale ends</h3><p>Each sale price goes back to its saved original, with its compare-at price.</p></li>
+    <li><span class="when">Afterwards</span><h3>The activity log keeps the record</h3><p>What changed, what was restored and what was left alone.</p></li>
+  </ol>
+</div></section>
+
+<section class="alt"><div class="wrap split">
+  <div>
+    <h2>Built so your prices always come back</h2>
+    <p class="text">Sales touch your prices, so SaleAhead plans for the moments that don't go to plan.</p>
+  </div>
+  <dl class="ledger">
+    <div><dt>A sale fails while starting</dt><dd>Prices already changed are rolled back to the originals.</dd></div>
+    <div><dt>A restore step fails</dt><dd>SaleAhead keeps retrying until the price is back.</dd></div>
+    <div><dt>Your billing lapses</dt><dd>The sale still ends and prices still go back.</dd></div>
+    <div><dt>Another discount overlaps</dt><dd>The price preview warns you before you schedule.</dd></div>
+  </dl>
+</div></section>
+
+<section><div class="wrap">
+  <h2>Made for small Shopify teams</h2>
+  <div class="who">
+    <div><h3>Seasonal sellers</h3><p>Boxing Day, January sales, Valentine's Day and spring sales, set up days ahead.</p></div>
+    <div><h3>Flash and weekend sales</h3><p>Sales that start and stop on the hour, even when you're offline.</p></div>
+    <div><h3>Stores without a developer</h3><p>No code, no scripts and no spreadsheet of old prices.</p></div>
+  </div>
+</div></section>
+
+<section id="join"><div class="wrap split">
+  <div>
+    <h2>Get early access</h2>
+    <p class="text">Join the list and you'll get one email on the day SaleAhead is ready to install, plus the chance to try it early.</p>
+  </div>
+  <form id="wl" novalidate>
+    <label for="email">Email
+      <input id="email" name="email" type="email" autocomplete="email" required placeholder="you@yourstore.com">
+    </label>
+    <label for="store">Store address <span>Optional</span>
+      <input id="store" name="store" type="text" autocomplete="url" placeholder="yourstore.myshopify.com">
+    </label>
+    <button class="btn" type="submit" id="go">Join the waitlist</button>
+    <p class="msg" id="msg" role="status" aria-live="polite"></p>
+    <p class="small">Your email is only used to tell you about SaleAhead's launch. You can ask to be removed any time.</p>
+  </form>
+</div></section>
+
+<section class="alt"><div class="wrap">
+  <h2>Questions</h2>
+  <div class="faq">
+    <div><h3>When does it launch?</h3><p>As soon as Shopify finishes its review. Waitlist members hear first.</p></div>
+    <div><h3>What if I edit a price mid-sale?</h3><p>Your edit stays. SaleAhead only restores prices still at the sale price.</p></div>
+    <div><h3>Does it change Markets or B2B prices?</h3><p>No. Only base variant prices change, so those price lists stay as they are.</p></div>
+    <div><h3>Is it made by Shopify?</h3><p>No. SaleAhead is an independent app built for Shopify stores.</p></div>
+  </div>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+  <span>© 2026 SaleAhead</span>
+  <span>Shopify is a trademark of Shopify Inc. SaleAhead is not affiliated with Shopify.</span>
+</div></footer>
+
+<script>
+{
+  /* ===== Waitlist setup: change only these lines =====
+     mode "preview" : shows a message, sends nothing (for checking the design)
+     mode "google"  : sends straight into a Google Form (responses land in a Google Sheet)
+     mode "link"    : the button opens a Tally or Google Form page
+  */
+  const WAITLIST = {
+    mode: "google",
+    googleAction: "https://docs.google.com/forms/d/e/1FAIpQLSdBYDuaQQ846rjvqK6zSXVVF29nMwvpMStzmO-SPyG9a6CyiQ/formResponse",
+    googleEmail: "entry.755670274",
+    googleStore: "entry.919327884",
+    link: ""            // e.g. https://tally.so/r/abc123
+  };
+
+  const form = document.getElementById("wl");
+  const msg = document.getElementById("msg");
+  const btn = document.getElementById("go");
+  const say = (t, cls) => { msg.textContent = t; msg.className = "msg " + (cls || ""); };
+
+  if (WAITLIST.mode === "link" && WAITLIST.link) {
+    form.querySelectorAll("label").forEach(l => l.hidden = true);
+    btn.textContent = "Open the waitlist form";
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (WAITLIST.mode === "link" && WAITLIST.link) { window.location.href = WAITLIST.link; return; }
+    const email = form.email.value.trim();
+    const store = form.store.value.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { say("Please enter a valid email address.", "err"); form.email.focus(); return; }
+    if (WAITLIST.mode === "preview") { say("Preview only: this form isn't connected yet, so nothing was sent.", "ok"); return; }
+    btn.disabled = true; say("Adding you…");
+    try {
+      const body = new URLSearchParams();
+      body.append(WAITLIST.googleEmail, email);
+      if (WAITLIST.googleStore) body.append(WAITLIST.googleStore, store);
+      await fetch(WAITLIST.googleAction, { method: "POST", mode: "no-cors", body });
+      form.reset();
+      say("You're on the list. We'll email you when SaleAhead is live.", "ok");
+    } catch (err) {
+      say("Something went wrong. Please try again in a minute.", "err");
+    } finally { btn.disabled = false; }
+  });
+}
+</script>
+</body>
+</html>
