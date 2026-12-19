@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Security: updated `@shopify/shopify-app-react-router` to 4.0.7 (pulls in `@shopify/shopify-api` 15.1.5) and
+  `@shopify/shopify-app-session-storage-prisma` to 11.0.7 for Shopify's ID token validation fix. Admin pages stay on
+  Polaris 1.
 - Renamed the app to SaleAhead.
 - Creating a sale warns when discount codes or automatic discounts would apply on top of the sale prices
   (new `write_discounts` permission).
