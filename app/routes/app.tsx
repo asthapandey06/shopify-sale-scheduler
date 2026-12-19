@@ -30,7 +30,9 @@ export default function App() {
   const { apiKey } = useLoaderData<typeof loader>();
 
   return (
-    <AppProvider apiKey={apiKey}>
+    // shopify-app-react-router 4.x loads Polaris 2 by default. Stay on Polaris 1 (what 3.x loaded) so the
+    // admin screens don't change while the app is in App Store review.
+    <AppProvider apiKey={apiKey} polarisUrl="https://cdn.shopify.com/shopifycloud/polaris-1.js">
       <s-app-nav>
         <s-link href="/app">Sales</s-link>
         <s-link href="/app/sales/new">Create sale</s-link>
