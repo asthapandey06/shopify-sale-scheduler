@@ -7,6 +7,7 @@ import { authenticate } from "../shopify.server";
 import { config } from "../config.server";
 import { ensureShop } from "../services/sale-repo.server";
 import { checkPlan } from "../services/plan-check.server";
+import { returnedFromPlanApproval } from "../lib/billing-gate";
 import { logger } from "../lib/logger";
 import { ErrorPage } from "../components/error-page";
 import { notFoundCopy } from "../lib/not-found";
@@ -17,7 +18,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   // Keep the stored plan status in sync; the background worker relies on it.
   try {
-    await checkPlan(billing, session.shop);
+    await checkPlan(billing, session.shop, { fresh: returnedFromPlanApproval(request.url) });
   } catch (error) {
     if (error instanceof Response) throw error;
     logger.warn("Billing check failed", { shop: session.shop, error: error as Error });
