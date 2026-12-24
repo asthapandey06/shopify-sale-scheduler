@@ -3,7 +3,7 @@ import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
-import { shouldRedirectToPlan } from "../lib/billing-gate";
+import { returnedFromPlanApproval, shouldRedirectToPlan } from "../lib/billing-gate";
 import { ITEM_STATUS } from "../lib/sale-types";
 import {
   getSalesSummary,
@@ -26,7 +26,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // On install and reinstall, merchants without a plan go straight to the plan
   // page to approve (or decline) the charge (App Store requirement 1.2.2); see shouldRedirectToPlan
   // for the exceptions (prices still changed, or paused with history to read).
-  const check = await checkPlan(billing, shop);
+  const check = await checkPlan(billing, shop, { fresh: returnedFromPlanApproval(request.url) });
   const paused = await isShopPaused(shop);
   const changedPrices = check.hasActivePayment || paused ? 0 : await prisma.saleItem.count({ where: { shop, status: ITEM_STATUS.APPLIED } });
   if (shouldRedirectToPlan({ hasActivePayment: check.hasActivePayment, paused, changedPrices })) throw redirect("/app/billing");

@@ -99,7 +99,9 @@ test/           *.test.ts suites + helpers (fake Shopify store, clock).
 - Mandatory privacy webhooks (`customers/data_request`, `customers/redact`, `shop/redact`) stay registered
   in `shopify.app.toml` and working; `shop/redact` deletes all shop data.
 - No raw 404/500 pages: use the error boundaries / `ErrorPage`.
-- Dev stores always get test charges (`isTestBillingShop` / `refreshDevStoreFlag`).
+- Dev stores always get test charges (`isTestBillingShop` / `refreshDevStoreFlag`). That only decides what we
+  *request*: plan checks always include test charges (`planCheckOptions`), because Shopify makes a charge a test
+  on any store without a payment method, review stores included.
 
 ### UI
 - Use Polaris web components (`s-*`) and App Bridge (`useAppBridge`: toast, resourcePicker).
