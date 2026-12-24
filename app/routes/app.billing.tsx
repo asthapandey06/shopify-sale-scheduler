@@ -5,7 +5,7 @@ import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import { config, PLAN } from "../config.server";
-import { checkPlan, invalidatePlanCheck } from "../services/plan-check.server";
+import { checkPlan, findPlanSubscriptions, invalidatePlanCheck } from "../services/plan-check.server";
 import {
   HttpError,
   audit,
@@ -24,11 +24,12 @@ import { refreshDevStoreFlag } from "../services/shop-plan.server";
 import { trialDaysFor } from "../services/trial.server";
 import { formatMoney } from "../components/ui";
 import { logger } from "../lib/logger";
+import { returnedFromPlanApproval } from "../lib/billing-gate";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, billing, admin } = await authenticate.admin(request);
   const isTest = config.billing.testMode || (await refreshDevStoreFlag(admin, session.shop));
-  const check = await checkPlan(billing, session.shop, { isTest });
+  const check = await checkPlan(billing, session.shop, { fresh: returnedFromPlanApproval(request.url) });
   const subscription = check.appSubscriptions[0];
 
   return {
@@ -87,7 +88,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         throw new HttpError(409, "End your running sales before cancelling, so prices can be restored.");
       }
       // Only cancel subscriptions Shopify says this shop owns; never trust an id from the client.
-      const check = await billing.check({ plans: [PLAN], isTest });
+      const check = await findPlanSubscriptions(billing);
       for (const subscription of check.appSubscriptions) {
         await billing.cancel({ subscriptionId: subscription.id, isTest, prorate: true });
       }
@@ -98,13 +99,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
     if (intent === "pause") {
       // A shop that never had a plan has nothing to pause; allowing it would skip the plan page (App Store 1.2.2).
-      if (!(await isShopPaused(session.shop)) && !(await billing.check({ plans: [PLAN], isTest })).hasActivePayment) {
+      if (!(await isShopPaused(session.shop)) && !(await findPlanSubscriptions(billing)).hasActivePayment) {
         if ((await countRunningSales(session.shop)) === 0) throw new HttpError(409, "There is no plan to pause.");
       }
       // Ends running sales (prices restored by the scheduler) and holds scheduled ones, then stops billing.
       const { endedSales } = await pauseShop(session.shop);
       try {
-        const check = await billing.check({ plans: [PLAN], isTest });
+        const check = await findPlanSubscriptions(billing);
         for (const subscription of check.appSubscriptions) {
           await billing.cancel({ subscriptionId: subscription.id, isTest, prorate: true });
         }
@@ -123,7 +124,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     }
 
     if (intent === "resume") {
-      const check = await billing.check({ plans: [PLAN], isTest });
+      const check = await findPlanSubscriptions(billing);
       if (!check.hasActivePayment) {
         // Still paused until a plan is approved: throws a redirect to Shopify's approval page, and the
         // merchant resumes from here once they're back with an active plan.
