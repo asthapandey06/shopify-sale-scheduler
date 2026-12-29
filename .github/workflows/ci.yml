@@ -1,9 +1,19 @@
 name: CI
 
+# Runs once per change: on pull requests into develop or main, and after a merge into develop.
+# Feature branches are checked through their PR, not on every push. Pushes to main are checked by
+# deploy.yml, which calls this workflow, so main is not listed under push (that would run the checks twice).
 on:
   push:
+    branches: [develop]
   pull_request:
+    branches: [develop, main]
   workflow_call: # reused by deploy.yml, so a deploy only starts after the same checks pass
+
+# A new push to an open PR cancels that PR's older run. Runs on develop and deploy checks are never cancelled.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
