@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ChangeEvent, CSSProperties } from "react";
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
-import { redirect } from "react-router";
+import { redirect, useNavigate } from "react-router";
 
-import { installUrl, topLevelShop } from "../../lib/install-redirect";
+import { installUrl, landingShownInAdmin, topLevelShop } from "../../lib/install-redirect";
 import styles from "./styles.module.css";
 
 export const meta: MetaFunction = () => [
@@ -263,6 +263,14 @@ const TROUBLE = [
 ];
 
 export default function Landing() {
+  const navigate = useNavigate();
+  // Inside the Shopify admin this page is a dead end (the admin's back arrow can open it): go to the Sales list.
+  useEffect(() => {
+    const framed = window.top !== window.self;
+    const appBridgeLoaded = typeof (window as { shopify?: unknown }).shopify !== "undefined";
+    if (landingShownInAdmin({ framed, appBridgeLoaded })) navigate("/app", { replace: true });
+  }, [navigate]);
+
   return (
     <div className={styles.page}>
       <a className={styles.skip} href="#main">

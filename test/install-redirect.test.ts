@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { installUrl, topLevelShop, validShopDomain } from "../app/lib/install-redirect.ts";
+import { installUrl, landingShownInAdmin, topLevelShop, validShopDomain } from "../app/lib/install-redirect.ts";
 
 const params = (query: string) => new URLSearchParams(query);
 
@@ -29,4 +29,12 @@ test("installUrl points at Shopify's install entry for the store", () => {
     installUrl("xbbf0y-vp.myshopify.com", "6f11327982fadfacde57f6b18a004ca8"),
     "https://admin.shopify.com/store/xbbf0y-vp/oauth/install?client_id=6f11327982fadfacde57f6b18a004ca8",
   );
+});
+
+// Regression: the admin's back arrow opened the app root inside the admin and showed the public landing page.
+test("the landing page leaves for the Sales list only inside the admin with App Bridge", () => {
+  assert.equal(landingShownInAdmin({ framed: true, appBridgeLoaded: true }), true);
+  assert.equal(landingShownInAdmin({ framed: false, appBridgeLoaded: false }), false);
+  assert.equal(landingShownInAdmin({ framed: true, appBridgeLoaded: false }), false);
+  assert.equal(landingShownInAdmin({ framed: false, appBridgeLoaded: true }), false);
 });
