@@ -14,14 +14,17 @@ import { notFoundCopy } from "../lib/not-found";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, billing } = await authenticate.admin(request);
-  await ensureShop(session.shop);
 
-  // Keep the stored plan status in sync; the background worker relies on it.
-  try {
-    await checkPlan(billing, session.shop, { fresh: returnedFromPlanApproval(request.url) });
-  } catch (error) {
-    if (error instanceof Response) throw error;
-    logger.warn("Billing check failed", { shop: session.shop, error: error as Error });
+  // Both at once: the plan check doesn't need the Shop row first (it upserts the row itself), and every admin
+  // page waits for this loader. Keeping the stored plan status in sync matters: the background worker relies on it.
+  const [shopRow, plan] = await Promise.allSettled([
+    ensureShop(session.shop),
+    checkPlan(billing, session.shop, { fresh: returnedFromPlanApproval(request.url) }),
+  ]);
+  if (plan.status === "rejected" && plan.reason instanceof Response) throw plan.reason;
+  if (shopRow.status === "rejected") throw shopRow.reason;
+  if (plan.status === "rejected") {
+    logger.warn("Billing check failed", { shop: session.shop, error: plan.reason as Error });
   }
 
   return { apiKey: config.apiKey };
