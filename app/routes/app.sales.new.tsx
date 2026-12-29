@@ -389,6 +389,10 @@ export default function NewSale() {
 
   return (
     <s-page heading="Create sale">
+      <s-link slot="breadcrumb-actions" href="/app">
+        Sales
+      </s-link>
+
       <s-button slot="primary-action" variant="primary" onClick={() => onSubmit()} loading={submitting || undefined}>
         Schedule sale
       </s-button>
