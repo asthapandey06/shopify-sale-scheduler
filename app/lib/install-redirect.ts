@@ -32,3 +32,12 @@ export function installUrl(shop: string, apiKey: string): string {
   const store = shop.replace(/\.myshopify\.com$/, "");
   return `https://admin.shopify.com/store/${store}/oauth/install?client_id=${encodeURIComponent(apiKey)}`;
 }
+
+/**
+ * Whether the public landing page is showing inside the Shopify admin, where it should never appear.
+ * The admin's back arrow (on a page with no breadcrumb) opens the app's root URL inside the admin frame,
+ * which would show the marketing page there. With App Bridge loaded we can move to the Sales list instead.
+ */
+export function landingShownInAdmin(env: { framed: boolean; appBridgeLoaded: boolean }): boolean {
+  return env.framed && env.appBridgeLoaded;
+}
