@@ -2,9 +2,9 @@ import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
-import prisma from "../db.server";
-import { returnedFromPlanApproval, shouldRedirectToPlan } from "../lib/billing-gate";
-import { ITEM_STATUS } from "../lib/sale-types";
+import { returnedFromPlanApproval } from "../lib/billing-gate";
+import { loadSalesPageData } from "../lib/sales-page-data";
+import { logger } from "../lib/logger";
 import {
   getSalesSummary,
   isShopPaused,
@@ -13,29 +13,43 @@ import {
 } from "../services/sales.server";
 import { checkPlan } from "../services/plan-check.server";
 import { trialDaysFor } from "../services/trial.server";
-import { fetchShopCurrency } from "../services/shopify-gateway.server";
+import { shopCurrencyForDisplay } from "../services/shopify-gateway.server";
 import { capList } from "../lib/paging";
 import { buildSummaryTiles } from "../lib/sales-summary";
 import { LocalTime, StatusBadge, describeDiscount } from "../components/ui";
 import { shortenName } from "../lib/format";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
+  const started = performance.now();
   const { session, billing, redirect, admin } = await authenticate.admin(request);
   const shop = session.shop;
+  const authMs = Math.round(performance.now() - started);
 
-  // On install and reinstall, merchants without a plan go straight to the plan
-  // page to approve (or decline) the charge (App Store requirement 1.2.2); see shouldRedirectToPlan
-  // for the exceptions (prices still changed, or paused with history to read).
-  const check = await checkPlan(billing, shop, { fresh: returnedFromPlanApproval(request.url) });
-  const paused = await isShopPaused(shop);
-  const changedPrices = check.hasActivePayment || paused ? 0 : await prisma.saleItem.count({ where: { shop, status: ITEM_STATUS.APPLIED } });
-  if (shouldRedirectToPlan({ hasActivePayment: check.hasActivePayment, paused, changedPrices })) throw redirect("/app/billing");
+  // All reads start together (see loadSalesPageData). On install and reinstall, merchants without a plan go
+  // straight to the plan page to approve (or decline) the charge (App Store requirement 1.2.2); see
+  // shouldRedirectToPlan for the exceptions (prices still changed, or paused with history to read).
+  const { plan: check, paused, sales: allSales, summary, trialDays, redirectToPlan, timings } = await loadSalesPageData({
+    checkPlan: () => checkPlan(billing, shop, { fresh: returnedFromPlanApproval(request.url) }),
+    isPaused: () => isShopPaused(shop),
+    listSales: () => listSales(shop),
+    getSummary: () => getSalesSummary(shop),
+    trialDays: () => trialDaysFor(shop),
+  });
+  if (redirectToPlan) throw redirect("/app/billing");
 
-  const [allSales, summary] = await Promise.all([listSales(shop), getSalesSummary(shop)]);
   const running = summary.running;
   const { items: sales, more: moreSales } = capList(allSales, SALES_LIST_LIMIT);
-  // A sale has no currency until it is first snapshotted; scheduled ones show the shop's.
-  const shopCurrency = sales.some((s) => !s.currencyCode) ? await fetchShopCurrency(admin, shop) : null;
+  // A sale has no currency until it is first snapshotted; scheduled ones show the shop's (cached for a while).
+  const currencyStarted = performance.now();
+  const shopCurrency = sales.some((s) => !s.currencyCode) ? await shopCurrencyForDisplay(admin, shop) : null;
+  logger.info("Sales page timing", {
+    shop,
+    totalMs: Math.round(performance.now() - started),
+    authMs,
+    ...Object.fromEntries(Object.entries(timings).map(([name, ms]) => [`${name}Ms`, ms])),
+    currencyMs: Math.round(performance.now() - currencyStarted),
+    sales: allSales.length,
+  });
 
   return {
     hasPlan: check.hasActivePayment,
@@ -45,7 +59,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     summaryTiles: allSales.length > 0 ? buildSummaryTiles(summary, { paused }) : [],
     moreSales,
     salesLimit: SALES_LIST_LIMIT,
-    trialDays: check.hasActivePayment ? 0 : await trialDaysFor(shop),
+    trialDays,
     sales: sales.map((s) => ({
       id: s.id,
       name: s.name,

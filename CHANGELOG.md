@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Sales list loads faster: its database and Shopify reads start together instead of one after another, the
+  admin layout checks the plan while it records the shop, and the shop currency shown for scheduled sales is
+  remembered for 15 minutes. Each load logs a "Sales page timing" line with how long each read took.
 - Billing: approving the plan on a store without a payment method (such as an App Store review store) no longer
   sends the merchant back to the Plan page on every tab. Shopify makes that charge a test charge even when a live
   one was requested, and plan checks now include test charges. The first page after approval re-checks the plan.

@@ -1,5 +1,6 @@
 import type { AdminApiContext } from "@shopify/shopify-app-react-router/server";
 import { logger } from "../lib/logger.ts";
+import { createTtlCache } from "../lib/ttl-cache.ts";
 import { createQuery, isThrottled } from "./graphql-query.server.ts";
 import { ensureCodeBlockDiscount } from "./code-block.server.ts";
 import { CODE_BLOCK_KEY, CODE_BLOCK_NAMESPACE } from "../lib/code-block-marker.ts";
@@ -249,6 +250,25 @@ export async function fetchShopCurrency(admin: Pick<AdminApiContext, "graphql">,
     return json.data?.shop?.currencyCode ?? null;
   } catch (error) {
     logger.warn("Shop currency lookup failed", { shop, error: error as Error });
+    return null;
+  }
+}
+
+// A shop's currency almost never changes, and the Sales list only uses it to label sales that haven't started.
+const displayCurrencies = createTtlCache<string>(15 * 60_000);
+
+/**
+ * fetchShopCurrency, remembered per shop for 15 minutes so the Sales list doesn't wait for Shopify on every load.
+ * Only for display: actions that write prices or create sales call fetchShopCurrency. Failures aren't cached.
+ */
+export async function shopCurrencyForDisplay(admin: Pick<AdminApiContext, "graphql">, shop: string): Promise<string | null> {
+  try {
+    return await displayCurrencies.get(shop, async () => {
+      const currency = await fetchShopCurrency(admin, shop);
+      if (!currency) throw new Error("Shop currency unavailable");
+      return currency;
+    });
+  } catch {
     return null;
   }
 }
